@@ -2,7 +2,7 @@ import json
 import re
 import time
 import pytest
-from app import chat, config as c, db as d, main, ops, security, telegram
+from app import chat, config as c, db as d, doctor, main, ops, security, telegram
 from conftest import install, one, put_asset, put_probe
 
 
@@ -209,7 +209,7 @@ def test_answers_come_from_measurements(lab, run):
     assert 'web is working' in run(chat.answer('why is web down', 'app', 'x'))['text']
     assert 'don’t know anything called' in run(chat.answer('why is nothingness down', 'app', 'x'))['text']
     assert 'isn’t linked' in run(chat.answer('is web running my latest build', 'app', 'x'))['text']
-    assert 'didn’t install web' in run(chat.answer('restart web', 'app', 'x'))['text']
+    assert 'may only change what DenOps installed' in run(chat.answer('restart web', 'app', 'x'))['text']
     assert 'didn’t follow' in run(chat.answer('sing me a song', 'app', 'x'))['text']
 
 
@@ -223,7 +223,7 @@ def test_model_can_only_pick_an_intent(lab, run, monkeypatch):
         def handler(r):
             asked.append(r.content.decode())
             return httpx.Response(200, json={'choices': [{'message': {'content': content}}]})
-        monkeypatch.setattr(chat, 'client', lambda cert=None, **kw: httpx.AsyncClient(transport=httpx.MockTransport(handler)))
+        monkeypatch.setattr(doctor, 'client', lambda cert=None, **kw: httpx.AsyncClient(transport=httpx.MockTransport(handler)))
     put_asset(address='10.9.8.7')
     answer('{"intent":"run_shell","service":"rm -rf"}')
     assert run(chat.ask_model('do something odd')) is None

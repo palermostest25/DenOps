@@ -3,6 +3,8 @@
 
 # Names, projects or images DenOps must stay away from entirely. Wildcards work.
 exclude: []            # - "private-*"
+# Things DenOps may watch but never start, stop or restart, whoever asks.
+hands_off: []          # - "photos"
 
 # Executors this DenOps may use. The first is the one the installer sets up next to the core.
 agents:
@@ -10,7 +12,7 @@ agents:
 # - {id: box, name: Docker box, url: "https://192.0.2.20:8788", address: 192.0.2.20, parent: "pve:lxc/101"}
 
 # proxmox: {url: "https://192.0.2.3:8006", cert: proxmox.pem, address: 192.0.2.3}
-# truenas: {id: truenas, url: "https://192.0.2.2", cert: truenas.pem, user: denops, address: 192.0.2.2}
+# truenas: {id: truenas, url: "https://192.0.2.2", cert: truenas.pem, user: denops, act_user: denops-apps, address: 192.0.2.2}
 # rackpilot: {url: "https://192.0.2.4:8787", cert: rackpilot.pem}     # read-only: planned sleep is not an outage
 # prometheus: {url: "http://192.0.2.20:9090"}
 
@@ -29,4 +31,4 @@ links: []              # - {asset: "app:photos", repo: example/photos, ref: main
 
 always_on: []          # stays on while the rack sleeps, so an outage still counts
 no_auto_probe: []
-# ai: {url: "https://gateway.example/v1", model: small-model}
+# ai: {url: "https://gateway.example/v1", model: small-model, logs: false}     # logs: true lets it read a failing container's last lines

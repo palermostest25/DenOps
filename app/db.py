@@ -81,6 +81,14 @@ CREATE TABLE IF NOT EXISTS pairings (hash TEXT PRIMARY KEY, kind TEXT NOT NULL, 
 CREATE TABLE IF NOT EXISTS login_attempts (address TEXT PRIMARY KEY, attempts INTEGER NOT NULL, since REAL NOT NULL);
 CREATE TABLE IF NOT EXISTS windows (id INTEGER PRIMARY KEY AUTOINCREMENT, scope TEXT NOT NULL, start REAL NOT NULL, end REAL NOT NULL, reason TEXT NOT NULL, origin TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS chat (id INTEGER PRIMARY KEY AUTOINCREMENT, at REAL NOT NULL, channel TEXT NOT NULL, role TEXT NOT NULL, text TEXT NOT NULL, links TEXT NOT NULL DEFAULT '[]');
+CREATE TABLE IF NOT EXISTS diagnoses (incident INTEGER PRIMARY KEY, at REAL NOT NULL, text TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS projects (
+ id TEXT PRIMARY KEY, kind TEXT NOT NULL, title TEXT NOT NULL, state TEXT NOT NULL DEFAULT 'active', hour INTEGER NOT NULL DEFAULT 9, data TEXT NOT NULL DEFAULT '{}', actor TEXT NOT NULL, created_at REAL NOT NULL, next_at REAL
+);
+CREATE TABLE IF NOT EXISTS questions (
+ id TEXT PRIMARY KEY, project TEXT NOT NULL, text TEXT NOT NULL, options TEXT NOT NULL, data TEXT NOT NULL DEFAULT '{}', state TEXT NOT NULL DEFAULT 'open', answer TEXT NOT NULL DEFAULT '', asked_at REAL NOT NULL, answered_at REAL
+);
+CREATE INDEX IF NOT EXISTS questions_open ON questions(state,asked_at);
 '''
 
 
@@ -120,6 +128,7 @@ DEFAULTS = {
     'heartbeat_url': '',
     'policies': {},                # target id -> policy
     'limits': {'max_installs': 6, 'memory_mb': 1024, 'cpus': 2.0, 'ports': [18000, 18999]},
+    'parked': {},                  # asset id -> when DenOps turned it off for you, and which containers were running
     'sleep': None,                 # RackPilot's last known schedule
 }
 

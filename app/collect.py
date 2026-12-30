@@ -7,7 +7,7 @@ import json
 import re
 import time
 from . import config as c, db as d
-from .net import client, executor
+from .net import client, executor, truenas as truenas_session
 from .security import redact, secret
 
 
@@ -93,34 +93,20 @@ async def proxmox(ctx):
     return out
 
 
-# ------------------------------------------------------------------ TrueNAS (JSON-RPC over WebSocket; REST is being removed)
+# ------------------------------------------------------------------ TrueNAS
 async def truenas(ctx):
     cfg = c.lab().get('truenas')
     if not cfg:
         raise Missing('Not configured.')
     key = ctx['secret']('truenas-key')
     if not key:
-        raise Missing('Needs an API key for a user with the Read-only Administrator role.')
-    import websockets
-    from .net import pinned
+        raise Missing('Needs an API key for a user with read-only roles.')
     host = 'host:' + cfg['id']
-    async with websockets.connect(cfg['url'].replace('http', 'ws', 1) + '/api/current', ssl=pinned(cfg.get('cert')), max_size=20_000_000, open_timeout=10) as ws:
-        seq = 0
-
-        async def call(method, *params):
-            nonlocal seq
-            seq += 1
-            await ws.send(json.dumps({'jsonrpc': '2.0', 'id': seq, 'method': method, 'params': list(params)}))
-            while True:
-                m = json.loads(await ws.recv())
-                if m.get('id') == seq:
-                    if 'error' in m:
-                        raise RuntimeError(method + ': ' + str(m['error'].get('message', 'failed')))
-                    return m['result']
-        login = await call('auth.login_ex', {'mechanism': 'API_KEY_PLAIN', 'username': cfg['user'], 'api_key': key})
-        if login.get('response_type') != 'SUCCESS':
-            raise RuntimeError('TrueNAS refused the API key.')
-        info = await call('system.info')
+    async with truenas_session(cfg, cfg['user'], key) as call:
+        try:
+            info = await call('system.info')
+        except RuntimeError:                           # a user limited to apps and pools may not read this
+            info = {}
         out = [asset(host, 'host', cfg.get('name', 'TrueNAS'), 'running', address=cfg.get('address'), version=info.get('version'), uptime=info.get('uptime_seconds'),
                      mem_total=info.get('physmem'))]
         for a in await call('app.query'):

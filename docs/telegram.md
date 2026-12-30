@@ -18,4 +18,6 @@ Ask in plain words, such as "What broke overnight?", "Is photos running my lates
 | `/rollback NAME` | Plans a return to the previous version |
 | `/pause`, `/resume` | Stops or resumes all automation |
 
+You can also hand it jobs: "phase out the old wiki", "slowly turn stuff off on arcane, one a day", "every Friday ask me to check the UPS". It asks you when it needs a decision, and you tap a button or answer in words. [More](deploying.md#ongoing-jobs)
+
 Higher-risk plans always need the app, where you confirm it's you. A deployment is one message that updates as it runs. Unpair under **Settings → Telegram**.

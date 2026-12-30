@@ -1,5 +1,6 @@
 """Private Telegram bot. Outbound long polling only; one verified person in one private chat."""
 import json
+import re
 import secrets
 import time
 from . import config as c, db as d, ops
@@ -30,6 +31,10 @@ def button(a):
         return {'text': a['label'], 'callback_data': 'ok:' + a['approve'] + ':' + a['token']}
     if a.get('dismiss'):
         return {'text': a['label'], 'callback_data': 'no:' + a['dismiss']}
+    if a.get('answer'):
+        return {'text': a['label'], 'callback_data': 'an:' + a['answer']}
+    if a.get('fix'):
+        return {'text': a['label'], 'callback_data': f"fx:{a['fix']}"}
     if a.get('snooze'):
         return {'text': a['label'], 'callback_data': f"zz:{a['snooze']}:{a['hours']}"}
     return {'text': a['label'], 'callback_data': 'say:' + a['say'][:50]} if a.get('say') else None
@@ -51,8 +56,15 @@ async def alert(body):
         owner = d.get(db, 'telegram_owner')
     if not owner:
         return
+    if body.get('question'):
+        from .projects import OPTIONS
+        with d.connect() as db:
+            if not db.execute("SELECT 1 FROM questions WHERE id=? AND state='open'", (body['question'],)).fetchone():
+                return                              # answered in the app before this went out
+        return await send(owner['chat'], {'text': f"{body['title']}\n\n{body['text']}", 'actions': [{'label': OPTIONS[o], 'answer': body['question'] + ':' + o} for o in body['options']]})
     icon = {'ok': '✅', 'critical': '🔴', 'high': '🔴', 'medium': '🟠'}.get(body.get('severity'), 'ℹ️')
-    actions = [{'label': 'Open', 'href': body['link']}] if body.get('link') else []
+    actions = [{'label': body['fix'], 'fix': body['incident']}] if body.get('fix') else []
+    actions += (body.get('actions') or []) + ([{'label': 'Open', 'href': body['link']}] if body.get('link') else [])
     if body.get('incident') and body.get('severity') != 'ok':
         actions += [{'label': 'Snooze 4 h', 'snooze': body['incident'], 'hours': 4}]
     await send(owner['chat'], {'text': f"{icon} {body['title']}\n{body['text']}", 'actions': actions}, body.get('severity') == 'ok')
@@ -85,6 +97,7 @@ async def update(u):
         owner = d.get(db, 'telegram_owner')
     text = '' if cb else str(message.get('text') or '')
     if not allowed(owner, message, sender):
+        text = re.sub(r'^/start (?=[0-9A-Fa-f]{8}$)', '/pair ', text)          # t.me/bot?start=CODE sends this
         if text.startswith('/pair ') and chat.get('type') == 'private' and not sender.get('is_bot'):
             with d.connect(True) as db:
                 row = db.execute("SELECT * FROM pairings WHERE kind='telegram' AND expires_at>?", (time.time(),)).fetchone()
@@ -117,6 +130,28 @@ async def update(u):
             if jid:
                 m = await send(chat['id'], {'text': f"{plan['title']}: starting…", 'links': [{'label': 'Live timeline', 'href': '#job/' + jid}]})
                 live[jid] = {'message': m['message_id'], 'chat': chat['id'], 'text': ''}
+        elif kind == 'an':
+            from . import projects
+            qid, _, option = rest.partition(':')
+            out = await projects.reply(qid, option, who, 'telegram')
+            gone = not any(a.get('href', '').startswith('#plan/') for a in out['actions'])
+            m = await send(chat['id'], out)
+            if out.get('job'):
+                live[out['job']] = {'message': m['message_id'], 'chat': chat['id'], 'text': ''}
+        elif kind == 'fx':
+            try:
+                pid = await ops.fix(int(rest), who)
+                with d.connect(True) as db:
+                    plan = db.execute('SELECT * FROM plans WHERE id=?', (pid,)).fetchone()
+                    # The button named one routine action on one thing, so pressing it is the approval.
+                    jid = ops.approve(db, pid, plan['digest'], ops.offer(db, plan, who, 'telegram'), who, 'telegram')[0] if plan['state'] == 'proposed' and plan['risk'] == 'routine' else None
+                if jid:
+                    m = await send(chat['id'], {'text': f"{plan['title']}: starting…", 'links': [{'label': 'Live timeline', 'href': '#job/' + jid}]})
+                    live[jid] = {'message': m['message_id'], 'chat': chat['id'], 'text': ''}
+                else:
+                    await send(chat['id'], brain.show_plan(pid, 'telegram', who))
+            except ops.Refused as e:
+                note = str(e)
         elif kind == 'no':
             with d.connect(True) as db:
                 db.execute("UPDATE plans SET state='dismissed' WHERE id=? AND state='proposed'", (rest,))
@@ -131,7 +166,7 @@ async def update(u):
                 d.audit(db, who, 'incident.snooze', {'id': int(iid), 'hours': int(hours)})
             note = f'Snoozed for {int(hours)} hours.'
         elif kind == 'say':
-            gone = False
+            gone = rest.startswith(('cancel the project', 'next one'))
             await send(chat['id'], await brain.answer(rest, 'telegram', who))
         await call('answerCallbackQuery', callback_query_id=cb['id'], text=note[:190], show_alert=note not in ('Done.', 'Approved.', 'Dismissed.'))
         if gone:
@@ -148,6 +183,9 @@ async def progress():
     for jid, m in list(live.items()):
         with d.connect() as db:
             j = db.execute('SELECT j.*,p.title FROM jobs j JOIN plans p ON p.id=j.plan WHERE j.id=?', (jid,)).fetchone()
+        if not j:
+            live.pop(jid)
+            continue
         text = f"{j['title']}: " + (ops.SAY.get(j['step'], 'Waiting') + '…' if j['state'] in ops.ACTIVE else j['state'].replace('-', ' ') + '.')
         if text != m['text']:
             m['text'] = text

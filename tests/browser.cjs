@@ -55,6 +55,18 @@ async function open(browser, width, height, theme) {
   await p.screenshot({ path: out + 'flow-job.png' })
   await p.waitForFunction(() => /Done/.test(document.querySelector('#drawer-body .lead')?.innerText), null, { timeout: 60000 })
   await p.click('#drawer [data-act=close]')
+  // A daily question, answered with one tap; and switching something DenOps did not install
+  await p.click('#tab-nav a[href="#overview"]')
+  await p.waitForSelector('.question')
+  await p.screenshot({ path: out + 'flow-question.png' })
+  await p.click('.question [data-option=keep]')
+  await p.waitForFunction(() => !document.querySelector('.question'))
+  await p.evaluate(() => { location.hash = 'service/ct:box/recipes' })
+  await p.click('[data-act=switch][data-op=stop]')
+  await p.waitForSelector('[data-act=approve]')
+  assert(/Turn off recipes/.test(await p.innerText('#drawer-title')))
+  await p.screenshot({ path: out + 'flow-switch.png' })
+  await p.click('#drawer [data-act=close]')
   // Questions, the global stop, and confirming it is you
   await p.click('#tab-nav a[href="#agent"]')
   await p.fill('#chat-form input', 'Is dashboard running my latest passing build?')

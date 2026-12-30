@@ -200,5 +200,6 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           cp deploy/install.sh deploy/proxmox.sh deploy/compose.yaml deploy/executor.compose.yaml deploy/observer.py dist/
+          python3 scripts/feather-source.py "$VERSION" dist/DenOps-ios-unsigned.ipa >dist/feather.json
           (cd dist && sha256sum -- * >SHA256SUMS)
-          gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --verify-tag --generate-notes --notes "Images: \`$IMAGE@${{ steps.core.outputs.digest }}\` and \`$IMAGE-executor@${{ steps.executor.outputs.digest }}\`. iPhone: sideload the unsigned IPA with your usual signing tool, or add the web app to the Home Screen." dist/*
+          gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --verify-tag --generate-notes --notes "Images: \`$IMAGE@${{ steps.core.outputs.digest }}\` and \`$IMAGE-executor@${{ steps.executor.outputs.digest }}\`. iPhone: in Feather, add https://github.com/$GITHUB_REPOSITORY/releases/latest/download/feather.json as a source, or sign the unsigned IPA with your usual tool, or add the web app to the Home Screen." dist/*

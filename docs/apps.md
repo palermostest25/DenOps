@@ -4,7 +4,12 @@ Get them from the [latest release](https://github.com/palermostest25/DenOps/rele
 
 **Android** (11 or later): install `DenOps-android.apk`. Later versions install over it.
 
-**iPhone** (iOS 17 or later): Apple only installs apps signed for you, so sign `DenOps-ios-unsigned.ipa` with your usual sideloading tool, such as AltStore or Sideloadly. With a free Apple ID it needs renewing every 7 days.
+**iPhone** (iOS 17 or later): Apple only installs apps signed for you, so sign it yourself:
+
+- **Feather:** under **Sources**, add `https://github.com/palermostest25/DenOps/releases/latest/download/feather.json`. DenOps and its later versions then appear there, ready to sign. AltStore and SideStore read the same address.
+- **Any other tool:** sign `DenOps-ios-unsigned.ipa`.
+
+With a free Apple ID it needs renewing every 7 days.
 
 **iPhone without sideloading:** open DenOps in Safari, install its certificate (`/ca.crt`, then Settings → General → About → Certificate Trust Settings), and choose Share → Add to Home Screen. You get the same interface and real push notifications.
 

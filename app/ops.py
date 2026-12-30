@@ -14,7 +14,7 @@ from .security import canonical, make_grant, redact, secret, sha
 
 PLAN_TTL, APPROVAL_TTL = 86400, 600
 RISKS = ('routine', 'normal', 'elevated')
-DEFAULT_POLICY = {'auto_restart': False, 'auto_update': False, 'auto_install': False, 'max_per_day': 3, 'cooldown': 1800}
+DEFAULT_POLICY = {'auto_restart': False, 'auto_update': False, 'auto_install': False, 'auto_fix': False, 'max_per_day': 3, 'cooldown': 1800}
 ACTIVE = ('queued', 'running', 'held')
 
 
@@ -265,9 +265,14 @@ async def store(action, target, name, body, origin, problems=(), incident=None):
                       'rollback': 'You can redeploy the newer version from its history.', 'restart': 'Nothing to undo.', 'remove': 'Install it again with the same name; its volumes are still there.'}[action]}
     if body.get('ports'):
         body['url'] = f"http://{host.get('address')}:{body['ports'][0][0]}{body['probe']['path']}"
-    digest = sha(canonical([action, target, name, body]))
-    pid = secrets.token_hex(5)
     title = {'install': f'Install {name}', 'update': f'Update {name}', 'rollback': f'Roll back {name}', 'restart': f'Restart {name}', 'remove': f'Remove {name}'}[action]
+    return save(action, target, name, title, body, risk, origin, incident)
+
+
+def save(action, target, name, title, body, risk, origin, incident=None):
+    """Store a plan with a digest over everything that will happen. Problems make it impossible to approve."""
+    digest, problems = sha(canonical([action, target, name, body])), body['problems']
+    pid = secrets.token_hex(5)
     now = time.time()
     with d.connect(True) as db:
         db.execute("UPDATE plans SET state='replaced' WHERE target=? AND service=? AND state='proposed'", (target, name))
@@ -296,6 +301,21 @@ async def simple_plan(action, target, name, origin, incident=None, to=None):
             body |= {'release': body.get('release') or now_plan['id'], 'diff': '', 'warnings': []}
         body['previous'] = body.get('release') if action == 'restart' else svc['good_plan']
     return await store(action, target, name, body, origin, incident=incident)
+
+
+async def fix(iid, origin):
+    """The one fix DenOps offers for an open problem -> plan id."""
+    from . import operate
+    with d.connect() as db:
+        r = db.execute("SELECT * FROM incidents WHERE id=? AND state='open'", (iid,)).fetchone()
+        a = db.execute('SELECT * FROM assets WHERE id=?', (r['asset'],)).fetchone() if r else None
+        op = json.loads(r['fix']).get('action') if r else None
+    if not a or op not in ('restart', 'start'):
+        raise Refused('That problem is over, or DenOps has no fix it is allowed to run for it.')
+    attrs = json.loads(a['attrs'])
+    if attrs.get('managed') and op == 'restart':
+        return await simple_plan('restart', a['id'].split(':')[1].split('/')[0], attrs.get('project') or a['name'], origin, iid)
+    return await operate.plan(op, a['id'], origin, iid)
 
 
 # ---------------------------------------------------------------- approval
@@ -355,9 +375,10 @@ def enqueue(db, plan, authority):
 
 # ---------------------------------------------------------------- running jobs
 STEPS = {'install': ['check', 'trial', 'pull', 'deploy', 'verify'], 'update': ['check', 'trial', 'backup', 'pull', 'deploy', 'verify'],
-         'rollback': ['backup', 'switch', 'verify'], 'restart': ['restart', 'verify'], 'remove': ['backup', 'remove']}
+         'rollback': ['backup', 'switch', 'verify'], 'restart': ['restart', 'verify'], 'remove': ['backup', 'remove'],
+         'op:restart': ['operate', 'verify'], 'op:start': ['operate', 'verify'], 'op:stop': ['operate'], 'op:delete': ['operate']}
 SAY = {'check': 'Checking the plan against the host again', 'trial': 'Trying it in the sandbox first', 'backup': 'Copying its data', 'pull': 'Downloading the exact image',
-       'deploy': 'Starting it', 'verify': 'Checking over the network that it really works', 'switch': 'Starting the earlier version', 'restart': 'Restarting it', 'remove': 'Taking it down', 'undo': 'Putting things back'}
+       'deploy': 'Starting it', 'verify': 'Checking over the network that it really works', 'switch': 'Starting the earlier version', 'restart': 'Restarting it', 'remove': 'Taking it down', 'operate': 'Doing it', 'undo': 'Putting things back'}
 VERIFY = {'passes': 3, 'gap': 4, 'patience': 120}
 
 
@@ -365,11 +386,11 @@ class Held(Exception):
     pass
 
 
-async def acceptance(url, expect, patience=None):
+async def acceptance(url, expect, patience=None, kind='http'):
     """Three good answers in a row, measured by the core over the network."""
     end, streak, last = time.time() + (patience or VERIFY['patience']), 0, 'no answer'
     while time.time() < end:
-        ok, last, _, _ = await probe.check('http', url, expect or {'status': 200})
+        ok, last, _, _ = await probe.check(kind, url, expect or ({'status': 200} if kind == 'http' else {}))
         streak = streak + 1 if ok else 0
         if streak >= VERIFY['passes']:
             return True, last
@@ -441,6 +462,17 @@ async def step(name, plan, body, jid):
     if name in ('restart', 'remove'):
         await act(t, name, s, {}, jid)
         return 'Done.'
+    if name == 'operate':
+        from . import operate
+        return await operate.run(plan, body, jid)
+    if name == 'verify' and plan['action'].startswith('op:'):
+        look = body.get('check')
+        if not look:
+            return 'It is running. Nothing checks more than that.'
+        ok, last = await acceptance(look['target'], look['expect'], kind=look['kind'])
+        if not ok:
+            raise Refused(f'It is running again but still fails its check: {str(last).rstrip(".")}.')
+        return f'Passed three checks in a row from DenOps: {last}.'
     if name == 'verify':
         ok, last = await acceptance(body['url'], body['probe']['expect'])
         if not ok:
@@ -465,7 +497,7 @@ async def execute(jid):
         if stopped and name != 'verify':
             mark(jid, 'Stopped: automation is paused. It continues when you resume.', 'warning', state='held', step=name)
             return 'held'
-        if name in ('deploy', 'switch', 'restart', 'remove'):
+        if name in ('deploy', 'switch', 'restart', 'remove', 'operate'):
             data['touched'] = True
         mark(jid, SAY[name] + '…', step=name, data=json.dumps(data))
         try:
@@ -478,6 +510,10 @@ async def execute(jid):
             return await undo(plan, body, jid, f'The host kept failing: {redact(e)}'[:300], data)
         except (Refused, ValueError) as e:
             return await undo(plan, body, jid, str(e), data)
+    if plan['action'].startswith('op:'):
+        from . import operate
+        finish(plan, jid, 'done', operate.settled(plan, body, jid))
+        return 'done'
     with d.connect(True) as db:
         sid, now = f"{plan['target']}/{plan['service']}", time.time()
         if plan['action'] == 'remove':
@@ -496,7 +532,10 @@ async def execute(jid):
 
 async def undo(plan, body, jid, why, data):
     """Return to the last known good version, prove it, and never touch data."""
-    if not data.get('touched') or plan['action'] in ('restart', 'remove'):
+    if not data.get('touched') or plan['action'] in ('restart', 'remove') or plan['action'].startswith('op:'):
+        if body.get('assets'):
+            from . import operate
+            operate.quiet(jid)
         finish(plan, jid, 'failed', f"{plan['title']} failed: {why}" + ('' if data.get('touched') else ' Nothing was changed.'))
         return 'failed'
     data['why'] = why
@@ -526,7 +565,9 @@ def finish(plan, jid, state, message):
         d.note(db, 'job', jid, message, 'info' if state == 'done' else 'error')
         d.audit(db, 'denops', 'job.' + state, {'job': jid, 'plan': plan['id'], 'digest': plan['digest']})
         if not plan['service'].startswith('trial-'):
-            queue(db, 'job:' + jid, {'title': plan['title'] + {'done': ' is done', 'failed': ' failed', 'rolled-back': ' was rolled back', 'needs-you': ' needs you'}[state], 'text': message, 'link': '#job/' + jid, 'job': jid, 'severity': 'ok' if state == 'done' else 'high'})
+            body = json.loads(plan['body'])
+            queue(db, 'job:' + jid, {'title': plan['title'] + {'done': ': done' if plan['action'].startswith('op:') else ' is done', 'failed': ' failed', 'rolled-back': ' was rolled back', 'needs-you': ' needs you'}[state], 'text': message, 'link': '#job/' + jid, 'job': jid, 'severity': 'ok' if state == 'done' else 'high',
+                                     'actions': [{'label': 'Turn it back on', 'say': 'turn on ' + body.get('what', '')[:40]}] if plan['action'] == 'op:stop' and state == 'done' else []})
 
 
 async def work():
@@ -589,6 +630,8 @@ async def autopilot(memo):
         open_inc = {r['asset']: r['id'] for r in db.execute("SELECT * FROM incidents WHERE state='open'")}
     if not on or sleepy:
         return
+    from . import operate
+    await operate.heal()
     for s in services:
         p = policies.get(s['target'], DEFAULT_POLICY)
         aid = next((a for a, project in owned.items() if project == (s['target'], s['name']) and states.get(a) == 'down' and a in open_inc), None)

@@ -9,7 +9,7 @@ DenOps watches a homelab, tells you what is broken and why, and deploys what you
 - **One problem, one alert.** A dead host is one incident listing what it took down. You hear when it starts, if it gets clearly worse, and when it recovers. Planned sleep and maintenance stay quiet.
 - **Builds you can trace.** DenOps matches what is running to the commit, checks and release on GitHub.
 - **Deployments you can undo.** Every change is a plan you read first, pinned to an exact image. It is checked over the network, and put back if it fails.
-- **Rules, not a robot with root.** Automation is off until you switch on a rule for a host. AI is optional, sees only your sentence and service names, and can never approve or run anything.
+- **Rules, not a robot with root.** Automation is off until you switch on a rule for a host. AI is optional and can never approve or run anything.
 
 ## What it is
 

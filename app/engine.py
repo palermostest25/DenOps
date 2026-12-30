@@ -124,6 +124,7 @@ def severity(a, status):
 
 def evaluate(now=None):
     """Recompute every status, then open, update and close incidents from the result."""
+    from . import operate
     now = now or time.time()
     with d.connect(True) as db:
         if d.get(db, 'installed_at') is None:
@@ -134,11 +135,19 @@ def evaluate(now=None):
         for p in db.execute('SELECT * FROM probes WHERE enabled=1'):
             probes.setdefault(p['asset'], []).append(p)
         asleep, active = sleeping(db, now), windows(db, now)
+        parked = d.get(db, 'parked') or {}
         for a in assets.values():
             a['attrs'] = json.loads(a['attrs'])
             col = collectors.get(a['source'])
             fresh = bool(col and a['observed_at'] and now - a['observed_at'] < max(180, 3 * col['interval']))
             a['new'], a['why'] = ('ignored', 'You asked DenOps to ignore it.') if a['ignored'] else judge(a, a['attrs'], probes.get(a['id'], []), fresh, col, now)
+            if a['id'] in parked and not a['ignored']:
+                since = parked[a['id']]['at']
+                if a['state'] != 'running' or (a['observed_at'] or 0) < since + 5:
+                    a['new'], a['why'] = 'stopped', f"You turned it off {ago(since, now)}."
+                elif a['observed_at'] > since + 120:       # somebody turned it back on elsewhere
+                    parked.pop(a['id'])
+                    d.put(db, 'parked', parked)
         kids = {}
         for a in assets.values():
             kids.setdefault(a['parent'], []).append(a)
@@ -201,7 +210,7 @@ def evaluate(now=None):
                 if a['attrs'].get('restarts'):
                     ev.append({'text': f"Restarted {a['attrs']['restarts']} times since it was created.", 'at': a['observed_at']})
                 faults['asset:' + a['id']] = dict(asset=a['id'], title=f"{a['name']} {'is down' if a['new'] == 'down' else 'needs attention'}", severity=severity(a, a['new']), cause=a['why'],
-                                                  evidence=ev, affected=sorted(x['name'] for x in hit), fix=suggest(a))
+                                                  evidence=ev, affected=sorted(x['name'] for x in hit), fix=suggest(a, operate.fix_for(db, a)))
             for al in a['attrs'].get('alerts') or []:
                 if al['level'] in ('ERROR', 'CRITICAL', 'ALERT', 'EMERGENCY', 'WARNING') and not asleep:
                     sev = 'low' if al['level'] == 'WARNING' else 'medium'
@@ -221,8 +230,12 @@ def evaluate(now=None):
         settle(db, faults, now)
 
 
-def suggest(a):
+def suggest(a, op=None):
     at = a['attrs']
+    if op:
+        return {'text': 'It is running but not working. DenOps can restart it for you.' if op == 'restart' else 'It is off, and nobody asked for that. DenOps can start it for you.', 'action': op, 'service': a['id']}
+    if a['state'] == 'looping':
+        return {'text': 'Restarting will not help: it already restarts itself and crashes again. Its last log lines say why.'}
     if a['kind'] == 'container' and at.get('managed'):
         return {'text': 'DenOps installed this, so it can restart it for you.', 'action': 'restart', 'service': a['id']}
     where = {'container': f"In Arcane, open the {at.get('project') or a['name']} project, read its last logs, then restart it.",
@@ -234,7 +247,7 @@ def suggest(a):
              'pool': 'Check the pool page in TrueNAS before doing anything else. Do not restart the server.',
              'docker host': 'Check that the guest is running in Proxmox and that its network answers.',
              'metrics source': 'If this machine is retired, remove it from prometheus.yml.'}
-    return {'text': where.get(a['kind'], 'Check its power and network first. DenOps never powers hardware on; RackPilot does.') + ('' if a['kind'] != 'container' else ' DenOps did not install it, so it will not touch it.')}
+    return {'text': where.get(a['kind'], 'Check its power and network first. DenOps never powers hardware on; RackPilot does.')}
 
 
 def delivery_faults(db, assets, now):
@@ -330,6 +343,7 @@ def settle(db, faults, now):
 
 def announce(now=None):
     """Queue each alert once: opened, materially worse, recovered. Snoozed and low-severity ones stay in the app."""
+    from . import doctor
     from .notify import queue
     now = now or time.time()
     with d.connect(True) as db:
@@ -349,7 +363,11 @@ def announce(now=None):
             if r['snooze_until'] and r['snooze_until'] > now or r['episode'] > 1 and now - r['episode_at'] < 300:
                 continue
             hit = json.loads(r['affected'])
-            body = {'title': r['title'], 'text': r['cause'] + (f"\nAlso affected: {', '.join(hit[:6])}{f' and {len(hit) - 6} more' if len(hit) > 6 else ''}." if hit else ''), 'link': f"#incident/{r['id']}", 'incident': r['id'], 'severity': r['severity']}
+            said = db.execute('SELECT text FROM diagnoses WHERE incident=?', (r['id'],)).fetchone()
+            if not said and r['asset'] and now - r['opened_at'] < 45 and doctor.ready(db):
+                continue                              # a moment for the explanation, never more
+            op = json.loads(r['fix']).get('action')
+            body = {'fix': {'restart': 'Restart it', 'start': 'Turn it on'}.get(op), 'title': r['title'], 'text': r['cause'] + (f"\n{said['text']}" if said and said['text'] else '') + (f"\nAlso affected: {', '.join(hit[:6])}{f' and {len(hit) - 6} more' if len(hit) > 6 else ''}." if hit else ''), 'link': f"#incident/{r['id']}", 'incident': r['id'], 'severity': r['severity']}
             if r['snooze_until']:
                 queue(db, f"inc:{r['id']}:snooze:{int(r['snooze_until'])}", body | {'title': 'Still happening: ' + r['title']})
             elif not queue(db, f"inc:{r['id']}:open:{r['episode']}", body) and r['changes']:

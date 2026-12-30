@@ -4,7 +4,7 @@ import json
 import time
 import traceback
 from urllib.parse import urlparse
-from . import collect, config as c, db as d, engine, github, notify, ops, probe, telegram
+from . import collect, config as c, db as d, doctor, engine, github, notify, ops, probe, projects, telegram
 from .net import client
 from .security import redact, secret
 
@@ -120,6 +120,8 @@ async def housekeeping():
         db.execute('DELETE FROM approvals WHERE expires_at<?', (time.time() - 86400,))
         db.execute('DELETE FROM pairings WHERE expires_at<?', (time.time() - 3600,))
         db.execute('DELETE FROM chat WHERE at<?', (cut,))
+        db.execute("DELETE FROM questions WHERE state!='open' AND asked_at<?", (cut,))
+        db.execute('DELETE FROM diagnoses WHERE at<?', (cut,))
     backup()
 
 
@@ -157,6 +159,6 @@ async def start():
     memo = {}
     tasks = [collector(n, fn, s, memo) for n, (fn, s) in collect.registry().items()]
     tasks += [every('github', 180, lambda: github_once(memo), 1500), every('probes', 5, probe.sweep, 300), every('rules', 15, think), every('jobs', 2, run_jobs), every('outbox', 4, notify.flush),
-              every('telegram', 1, telegram.poll), every('telegram-progress', 3, telegram.progress), every('autopilot', 30, lambda: ops.autopilot(memo)), every('heartbeat', 60, dead_man),
+              every('telegram', 1, telegram.poll), every('telegram-progress', 3, telegram.progress), every('autopilot', 30, lambda: ops.autopilot(memo)), every('heartbeat', 60, dead_man), every('projects', 30, projects.tick), every('explain', 8, doctor.explain),
               every('digest', 300, digest), every('housekeeping', 21600, housekeeping)]
     return [asyncio.create_task(t) for t in tasks]

@@ -8,7 +8,7 @@ from pathlib import Path
 from fastapi import FastAPI, HTTPException, Request
 from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, Response
 from fastapi.staticfiles import StaticFiles
-from . import chat, collect, config as c, db as d, engine, loops, notify, ops, telegram
+from . import chat, collect, config as c, db as d, doctor, engine, loops, notify, operate, ops, projects, telegram
 from .security import grant_public, keys, same, secret, sha, store_secret
 
 STATIC = Path(__file__).parent / 'static'
@@ -235,11 +235,14 @@ def state(request: Request):
         hosts = [shape(r, 'attrs') for r in db.execute("SELECT * FROM assets WHERE gone_at IS NULL AND kind IN ('host','docker host','gateway') ORDER BY kind DESC,name")]
         owner = d.get(db, 'telegram_owner')
         settings = {k: d.get(db, k) for k in ('automation', 'theme', 'digest', 'digest_hour', 'ai_enabled', 'limits')}
-        settings |= {'policies': {t: ops.rules(db, t) for t in ops.agents()}, 'catalog_approved': d.get(db, 'catalog_approved') or []}
+        scopes = operate.scopes(db)
+        settings |= {'policies': {s['id']: ops.rules(db, s['id']) for s in scopes}, 'catalog_approved': d.get(db, 'catalog_approved') or []}
         return {'now': now, 'timezone': c.TZ, 'version': c.VERSION, 'csrf': dev['csrf'], 'device': {k: dev[k] for k in ('id', 'name', 'kind')} | {'push': bool(dev['push']), 'elevated': elevated(request)}, 'healthy': loops.healthy(),
-                'incidents': incidents, 'counts': counts, 'plans': plans, 'jobs': active, 'hosts': hosts, 'settings': settings, 'sleep': engine.sleeping(db, now), 'collectors': [dict(r) for r in db.execute('SELECT * FROM collectors ORDER BY name')],
+                'incidents': incidents, 'counts': counts, 'plans': plans, 'jobs': active, 'hosts': hosts, 'settings': settings, 'sleep': engine.sleeping(db, now), 'collectors': [dict(r) for r in db.execute('SELECT * FROM collectors ORDER BY name')], 'scopes': scopes,
+                'questions': [{k: q[k] for k in ('id', 'text', 'asked_at', 'project_title')} | {'options': [[o, projects.OPTIONS[o]] for o in q['options']]} for q in projects.waiting(db)],
+                'projects': [{k: p[k] for k in ('id', 'kind', 'title', 'next_at')} | {'text': p['data'].get('text', ''), 'off': len(p['data'].get('off', [])), 'kept': len(p['data'].get('kept', []))} for p in projects.active(db)],
                 'windows': [dict(r) for r in db.execute('SELECT * FROM windows WHERE end>? ORDER BY start', (now,))], 'telegram': {'token': bool(secret(db, 'telegram-token')), 'owner': owner, 'pending': telegram.pending(db)},
-                'ai': bool(secret(db, 'ai-key') and c.lab().get('ai')), 'heartbeat': bool(secret(db, 'heartbeat-url')), 'agents': [{'id': a['id'], 'name': a.get('name', a['id']), 'role': a.get('role', ''), 'connected': bool(secret(db, f"agent-{a['id']}-token"))} for a in ops.agents().values()]}
+                'ai': doctor.ready(db), 'heartbeat': bool(secret(db, 'heartbeat-url')), 'agents': [{'id': a['id'], 'name': a.get('name', a['id']), 'role': a.get('role', ''), 'connected': bool(secret(db, f"agent-{a['id']}-token"))} for a in ops.agents().values()]}
 
 
 def plan_card(r):
@@ -264,7 +267,9 @@ def service(aid: str):
             raise HTTPException(404, 'That is no longer in the inventory.')
         link = db.execute('SELECT * FROM links WHERE asset=?', (aid,)).fetchone()
         parent = db.execute('SELECT id,name,status FROM assets WHERE id=?', (r['parent'],)).fetchone()
-        return shape(r, 'attrs') | {'probes': [shape(p, 'data', 'expect') for p in db.execute('SELECT * FROM probes WHERE asset=?', (aid,))], 'link': shape(link, 'trace') if link else None, 'parent_asset': dict(parent) if parent else None,
+        u = operate.unit(db, r) if not r['gone_at'] else None
+        can = [] if operate.refusal(db, u) else (['restart', 'stop'] if u['running'] else ['start'] + (['delete'] if u['kind'] == 'docker' else []))
+        return shape(r, 'attrs') | {'can': can, 'unit': u and {'name': u['name'], 'members': u['members']}, 'probes': [shape(p, 'data', 'expect') for p in db.execute('SELECT * FROM probes WHERE asset=?', (aid,))], 'link': shape(link, 'trace') if link else None, 'parent_asset': dict(parent) if parent else None,
                                     'collector': next((dict(x) for x in db.execute('SELECT * FROM collectors WHERE name=?', (r['source'],))), None), 'children': [dict(x) for x in db.execute('SELECT id,name,status FROM assets WHERE parent=? AND gone_at IS NULL ORDER BY name', (aid,))],
                                     'incidents': [dict(x) for x in db.execute('SELECT id,title,state,opened_at,resolved_at FROM incidents WHERE asset=? ORDER BY id DESC LIMIT 6', (aid,))], 'timeline': [dict(x) for x in db.execute("SELECT * FROM timeline WHERE kind='asset' AND ref=? ORDER BY id DESC LIMIT 12", (aid,))]}
 
@@ -277,7 +282,7 @@ def incident(iid: int):
             raise HTTPException(404, 'That incident does not exist.')
         plan = db.execute('SELECT * FROM plans WHERE incident=? ORDER BY created_at DESC LIMIT 1', (iid,)).fetchone()
         job = db.execute('SELECT id,state FROM jobs WHERE plan=?', (plan['id'],)).fetchone() if plan else None
-        return shape(r, 'evidence', 'affected', 'fix') | {'timeline': [dict(x) for x in db.execute("SELECT * FROM timeline WHERE kind='incident' AND ref=? ORDER BY id", (str(iid),))], 'plan': plan_card(plan) if plan else None, 'job': dict(job) if job else None}
+        return shape(r, 'evidence', 'affected', 'fix') | {'diagnosis': (db.execute('SELECT text FROM diagnoses WHERE incident=?', (iid,)).fetchone() or [''])[0], 'timeline': [dict(x) for x in db.execute("SELECT * FROM timeline WHERE kind='incident' AND ref=? ORDER BY id", (str(iid),))], 'plan': plan_card(plan) if plan else None, 'job': dict(job) if job else None}
 
 
 @app.get('/api/repos')
@@ -356,12 +361,29 @@ async def snooze(iid: int, request: Request):
 
 @app.post('/api/incident/{iid}/fix')
 async def fix(iid: int, request: Request):
-    with d.connect() as db:
-        r = db.execute('SELECT * FROM incidents WHERE id=?', (iid,)).fetchone()
-        a = db.execute('SELECT * FROM assets WHERE id=?', (r['asset'],)).fetchone() if r else None
-    if not a or json.loads(r['fix']).get('action') != 'restart':
-        raise HTTPException(409, 'DenOps has no fix it is allowed to run for this one.')
-    return {'plan': await ops.simple_plan('restart', a['id'].split(':')[1].split('/')[0], json.loads(a['attrs']).get('project') or a['name'], actor(request), iid)}
+    return {'plan': await ops.fix(iid, actor(request))}
+
+
+@app.post('/api/switch')
+async def switch(request: Request):
+    """Plan a restart, start, stop or removal of something that was already there."""
+    b = await request.json()
+    if b.get('op') not in operate.WORD:
+        raise HTTPException(422, 'Choose restart, start, stop or remove.')
+    return {'plan': await operate.plan(b['op'], str(b.get('id')), actor(request))}
+
+
+@app.post('/api/question/{qid}')
+async def answer(qid: str, request: Request):
+    out = await projects.reply(qid, str((await request.json()).get('answer')), actor(request), 'app')
+    return {k: out.get(k) for k in ('text', 'actions', 'job')}
+
+
+@app.delete('/api/project/{pid}')
+def end_project(pid: str, request: Request):
+    if not projects.end(pid, actor(request)):
+        raise HTTPException(409, 'That is not ongoing any more.')
+    return {'ok': True}
 
 
 @app.post('/api/service/ignore')
@@ -455,11 +477,11 @@ async def settings(request: Request):
     b = await request.json()
     checks = {'theme': lambda v: v in ('studio', 'paper'), 'digest': lambda v: isinstance(v, bool), 'digest_hour': lambda v: isinstance(v, int) and 0 <= v <= 23, 'ai_enabled': lambda v: isinstance(v, bool)}
     with d.connect() as db:
-        old = {t: ops.rules(db, t) for t in ops.agents()}
+        old = {s['id']: ops.rules(db, s['id']) for s in operate.scopes(db)}
         approved = set(d.get(db, 'catalog_approved') or [])
     if 'policy' in b:
         t, p = b['policy']['target'], b['policy']['rules']
-        if t not in old or not isinstance(p, dict) or any(k not in ('auto_restart', 'auto_update', 'auto_install') or not isinstance(v, bool) for k, v in p.items()):
+        if t not in old or not isinstance(p, dict) or any(k not in ('auto_restart', 'auto_update', 'auto_install', 'auto_fix') or not isinstance(v, bool) for k, v in p.items()):
             raise HTTPException(422, 'That rule is not valid.')
         if any(v and not old[t][k] for k, v in p.items()):
             need_elevated(request)

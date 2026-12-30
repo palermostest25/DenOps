@@ -1,5 +1,6 @@
 # Lets DenOps install and update services on another Docker host, for example as a project in Arcane.
-# The Docker socket gives this container full control of the host. DenOps only ever touches what it installed itself.
+# The Docker socket gives this container full control of the host. DenOps only touches what it installed itself, unless
+# AGENT_OPERATE is 1: then it may also start, stop, restart and remove other containers, except those in AGENT_HANDS_OFF.
 # 1. On the DenOps server:  denops enroll box > join.json      2. Put it here as /opt/denops/join/join.json, mode 600.
 # 3. Allow port 8788 from the DenOps server only.              4. Add the executor under `agents` in lab.yaml.
 name: denops-executor
@@ -10,7 +11,9 @@ services:
     restart: unless-stopped
     ports: ["${EXECUTOR_PORT:-8788}:8788"]
     environment:
-      AGENT_EXCLUDE: ${AGENT_EXCLUDE:-}
+      AGENT_EXCLUDE: ${AGENT_EXCLUDE:-}         # never mentioned or touched, such as "private-*,secret-app"
+      AGENT_HANDS_OFF: ${AGENT_HANDS_OFF:-}     # watched, never changed
+      AGENT_OPERATE: ${AGENT_OPERATE:-0}
       TZ: ${TZ:-Australia/Perth}
     volumes:
       - /var/run/docker.sock:/var/run/docker.sock

@@ -23,7 +23,7 @@ os.environ.update(DATA_DIR=str(root / 'data'), LAB_DIR=str(root / 'lab'), SECRET
 
 import httpx   # noqa: E402
 import uvicorn   # noqa: E402
-from app import agent, collect, db as d, engine, launch, loops, main, ops, probe, registry, security   # noqa: E402
+from app import agent, collect, db as d, engine, launch, loops, main, operate, ops, probe, projects, registry, security   # noqa: E402
 from tests.conftest import DIGEST, World, put_asset, put_probe   # noqa: E402
 
 GB = 10 ** 9
@@ -34,7 +34,7 @@ def fill():
     put_asset('pve:node/pve', 'host', 'pve', 'running', None, 'proxmox', cpu=31, mem_used=81 * GB, mem_total=128 * GB, disk_used=310 * GB, disk_total=500 * GB, address='10.0.0.3', version='9.3')
     put_asset('nas:system', 'host', 'nas', 'running', None, 'truenas', cpu=12, mem_used=44 * GB, mem_total=64 * GB, disk_used=37e12, disk_total=40e12, address='10.0.0.2')
     put_asset('pve:101', 'container guest', 'docker', 'running', 'pve:node/pve', 'proxmox', vmid=101, uptime=9e5)
-    put_asset('docker:box', 'docker host', 'Docker box', 'running', 'pve:101', 'docker-box', address='10.0.0.5', cpu=22, mem_used=9 * GB, mem_total=16 * GB, disk_used=71 * GB, disk_total=120 * GB)
+    put_asset('docker:box', 'docker host', 'Docker box', 'running', 'pve:101', 'docker-box', address='10.0.0.5', cpu=22, mem_used=9 * GB, mem_total=16 * GB, executor={'operates': {'docker': True}}, disk_used=71 * GB, disk_total=120 * GB)
     put_asset('docker:edge', 'docker host', 'Edge box', 'offline', 'pve:node/pve', 'docker-edge', address='10.0.0.6')
     for n, ok, why in (('photos', 1, ''), ('recipes', 1, ''), ('dashboard', 1, ''), ('music', 1, ''), ('documents', 0, ''), ('notes', 1, '')):
         put_asset('ct:box/' + n, 'container', n, 'running', 'docker:box', 'docker-box', image=f'ghcr.io/example/{n}:latest', digest='sha256:' + 'ab' * 32, project=n, ports=[random.randint(8000, 9000)], restarts=0 if ok else 7)
@@ -108,6 +108,13 @@ async def main_():
         return None
     loops.github_once = github
     fill()
+    fill()
+    with d.connect() as db:
+        u = operate.unit(db, db.execute("SELECT * FROM assets WHERE id='ct:box/music'").fetchone())
+    pid = projects.create('winddown', 'Wind down Docker box', {'host': 'docker:box', 'kept': ['box/notes'], 'later': {}, 'off': ['box/old-wiki']}, 'device:demo', first=time.time() + 86400)
+    with d.connect(True) as db:
+        projects.pose(db, projects.shape(db.execute('SELECT * FROM projects WHERE id=?', (pid,)).fetchone()), 'music (a streaming server for your own files) uses 312 MB of memory and moves about 2 MB a day. You also have a newer one.\n\nTurn it off? Its data stays, and you can turn it back on any time.\n\n1 off, 1 kept, 5 to go.',
+                      ['off', 'keep', 'later', 'stop'], {'asset': 'ct:box/music', 'key': u['key'], 'members': u['members']})
     start = time.time()
     engine.evaluate(start - 120)
     for back in (60, 0):
