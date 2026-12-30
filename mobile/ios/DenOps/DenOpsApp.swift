@@ -129,7 +129,7 @@ struct Page<Content: View>: View {
                 VStack(alignment: .leading, spacing: 14) {
                     Mark().frame(width: 58, height: 50).padding(.bottom, 8).accessibilityHidden(true)
                     Text(title).font(.system(.largeTitle, weight: .bold).width(.condensed)).accessibilityAddTraits(.isHeader)
-                    Text(text).foregroundStyle(.secondary).padding(.bottom, 8)
+                    Text(text).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true).padding(.bottom, 8)
                     content
                 }
                 .frame(maxWidth: 420, alignment: .leading).padding(28).frame(maxWidth: .infinity, minHeight: g.size.height)
@@ -147,14 +147,14 @@ struct Mark: View {
             roof.addLines([.init(x: 108, y: 268), .init(x: 256, y: 132), .init(x: 404, y: 268)])
             pulse.addLines([.init(x: 148, y: 372), .init(x: 206, y: 372), .init(x: 240, y: 296), .init(x: 278, y: 412), .init(x: 308, y: 372), .init(x: 364, y: 372)])
             c.stroke(roof, with: .color(.primary), style: .init(lineWidth: 40, lineCap: .round, lineJoin: .round))
-            c.stroke(pulse, with: .color(.accentColor), style: .init(lineWidth: 30, lineCap: .round, lineJoin: .round))
+            c.stroke(pulse, with: .color(Color("Accent")), style: .init(lineWidth: 30, lineCap: .round, lineJoin: .round))
         }
     }
 }
 
 struct Main: ButtonStyle {
     func makeBody(configuration c: Configuration) -> some View {
-        c.label.fontWeight(.semibold).frame(maxWidth: .infinity, minHeight: 50).background(Color.accentColor.opacity(c.isPressed ? 0.8 : 1), in: .rect(cornerRadius: 12)).foregroundStyle(Color(.systemBackground))
+        c.label.fontWeight(.semibold).frame(maxWidth: .infinity, minHeight: 50).background(Color("Accent").opacity(c.isPressed ? 0.8 : 1), in: .rect(cornerRadius: 12)).foregroundStyle(Color(.systemBackground))
     }
 }
 

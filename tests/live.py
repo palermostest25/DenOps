@@ -156,6 +156,9 @@ if o.shell:
 # ---- the global stop, enforced on the host too
 need(post('/api/automation', {'on': False}).json()['hosts'].get(o.target) is True, 'the stop reached the host')
 p = plan(action='remove', target=o.target, service=NAME)
+if o.shell:                                       # more than five minutes since signing in
+    need(approve(p).status_code == 428, 'removing something asks for the owner again')
+need(post('/api/elevate', {'password': os.environ['DENOPS_PASSWORD']}).status_code == 200, 'the owner confirmed')
 jid = approve(p).json()['job']
 time.sleep(8)
 need(http.get('/api/job/' + jid).json()['state'] in ('held', 'queued') and answers(url), 'while stopped, an approved job waits and changes nothing')

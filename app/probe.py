@@ -143,7 +143,7 @@ async def check(kind, target, expect):
             else:
                 ok, detail, data = False, 'Unknown probe type.', {}
     except Exception as e:
-        reason = {'ConnectError': 'Connection refused or unreachable', 'ConnectionRefusedError': 'Connection refused', 'TimeoutError': 'Timed out', 'ConnectTimeout': 'Timed out', 'ReadTimeout': 'Connected, but no answer in 10 seconds'}
+        reason = {'ConnectError': 'Connection refused or unreachable', 'ConnectionRefusedError': 'Connection refused', 'TimeoutError': 'Timed out', 'ConnectTimeout': 'Timed out', 'ReadTimeout': 'Connected, but no answer in 10 seconds', 'RemoteProtocolError': 'Connected, but it closed without answering', 'ReadError': 'Connected, but it closed without answering'}
         ok, detail, data = False, reason.get(type(e).__name__, redact(f'{type(e).__name__}: {e}')[:140]), {}
     return ok, detail, round((time.monotonic() - began) * 1000, 1), data
 

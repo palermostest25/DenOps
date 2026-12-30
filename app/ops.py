@@ -444,7 +444,7 @@ async def step(name, plan, body, jid):
     if name == 'verify':
         ok, last = await acceptance(body['url'], body['probe']['expect'])
         if not ok:
-            raise Refused(f'It started but did not pass its check: {last}.')
+            raise Refused(f'It started but did not pass its check: {str(last).rstrip(".")}.')
         return f"Passed three checks in a row from DenOps: {last}."
 
 
