@@ -1,0 +1,10 @@
+.venv/
+__pycache__/
+data/
+.pytest_cache/
+build/
+node_modules/
+*.keystore
+.env
+secrets/
+dist/

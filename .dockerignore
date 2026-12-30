@@ -1,0 +1,8 @@
+.git
+.venv
+data
+mobile
+tests
+docs
+build
+dist

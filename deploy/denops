@@ -1,0 +1,101 @@
+#!/usr/bin/env bash
+# DenOps on this server. Run `denops` for the list of commands.
+set -euo pipefail
+HOME_DIR=${DENOPS_HOME:-/opt/denops}
+REPO=${DENOPS_REPO:-palermostest25/DenOps}
+cd "$HOME_DIR"
+dc() { docker compose --project-directory "$HOME_DIR" --env-file .env -f compose.yaml "$@"; }
+get() { sed -n "s/^$1=//p" .env | tail -1; }
+put() { local t; t=$(mktemp .env.XXXX); grep -v "^$1=" .env >"$t" || true; echo "$1=$2" >>"$t"; chmod 600 "$t"; mv "$t" .env; }
+health() { curl -fsS --max-time 8 --cacert data/tls/ca.crt --resolve "$(host):$(port):127.0.0.1" "$(get PUBLIC_URL)/healthz"; }
+host() { get PUBLIC_URL | sed -E 's#https://([^:/]+).*#\1#'; }
+port() { local p; p=$(get PUBLIC_URL | sed -nE 's#https://[^:/]+:([0-9]+).*#\1#p'); echo "${p:-443}"; }
+say() { printf '%s %s\n' "$(date '+%F %T')" "$*"; }
+
+wait_for() {      # healthy, on the expected version, with its executor up
+  local i out
+  for i in $(seq 1 40); do
+    out=$(health 2>/dev/null || true)
+    if [[ $out == *'"status":"ok"'* && ( -z ${1:-} || $out == *"\"version\":\"$1\""* ) && $(docker inspect -f '{{.State.Running}} {{.State.Restarting}}' denops-executor 2>/dev/null) == 'true false' ]]; then return 0; fi
+    sleep 3
+  done
+  return 1
+}
+
+backup() {        # one archive with the database, its keys and the configuration; keeps the newest 14
+  local out=${1:-$HOME_DIR/backups/denops-$(date -u +%Y%m%dT%H%M%SZ).tar.gz} tmp
+  mkdir -p backups && chmod 700 backups
+  tmp=$(mktemp -d); trap 'rm -rf "$tmp"' RETURN
+  mkdir "$tmp/data"
+  docker exec denops python -c "import sqlite3; a=sqlite3.connect('/data/denops.sqlite3'); b=sqlite3.connect('/data/copy.tmp'); a.backup(b); b.close()"
+  mv data/copy.tmp "$tmp/data/denops.sqlite3"
+  cp -a data/.runtime.json data/tls "$tmp/data/"
+  [[ -d data/executors ]] && cp -a data/executors "$tmp/data/"
+  tar -C "$tmp" -czf "$out" data -C "$HOME_DIR" .env compose.yaml lab join
+  chmod 600 "$out"
+  ls -1t backups/denops-*.tar.gz | tail -n +15 | xargs -r rm --
+  echo "$out"
+}
+
+restore() {
+  local from; from=$(realpath "$1")
+  tar -tzf "$from" data/denops.sqlite3 data/.runtime.json >/dev/null
+  say "Keeping what is here now: $(backup)"
+  dc down
+  mv data "data.before-restore-$(date +%s)"
+  tar -xzf "$from" -C "$HOME_DIR"
+  chown -R 10001 data
+  dc up -d
+  wait_for && say 'Restored and healthy.'
+}
+
+switch() {        # to version $1; goes back by itself when the new one is not healthy
+  local new=$1 old; old=$(get DENOPS_TAG)
+  [[ $new == "$old" ]] && { say "Already on $new."; return 0; }
+  say "Backup: $(backup)"
+  DENOPS_TAG=$new dc pull -q
+  curl -fsSL "https://raw.githubusercontent.com/$REPO/v$new/deploy/compose.yaml" -o compose.new
+  cp compose.yaml compose.previous; mv compose.new compose.yaml
+  put DENOPS_PREVIOUS "$old"; put DENOPS_TAG "$new"
+  if dc up -d && wait_for "$new"; then say "Now on $new."; return 0; fi
+  say "$new did not become healthy. Going back to $old."
+  mv compose.previous compose.yaml; put DENOPS_TAG "$old"; put DENOPS_SKIP "$new"
+  dc up -d; wait_for "$old" || say 'The earlier version is not healthy either. Run: denops logs'
+  return 1
+}
+
+case ${1:-help} in
+  status) dc ps --format 'table {{.Name}}\t{{.Status}}\t{{.Image}}'; health; echo ;;
+  health) health; echo ;;
+  update)
+    exec 9>.update.lock; flock -n 9 || { say 'Another update is running.'; exit 0; }
+    new=${2:-}; auto=
+    [[ $new == --auto ]] && { auto=1; new=; }
+    if [[ -z $new ]]; then
+      new=$(curl -fsS "https://api.github.com/repos/$REPO/releases/latest" | sed -nE 's/.*"tag_name": *"v?([^"]+)".*/\1/p' | head -1)
+      [[ -n $new ]] || { say 'No release was found.'; exit 1; }
+    fi
+    [[ $new =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || { say "'$new' is not a version."; exit 1; }
+    [[ -n $auto && $new == "$(get DENOPS_SKIP)" ]] && { say "Skipping $new: it failed here before."; exit 0; }
+    switch "$new" ;;
+  rollback) old=$(get DENOPS_PREVIOUS); [[ -n $old ]] || { say 'There is no earlier version.'; exit 1; }; skip=$(get DENOPS_TAG); switch "$old"; put DENOPS_SKIP "$skip" ;;
+  auto-update) [[ ${2:-} == off ]] && systemctl disable --now denops-update.timer || systemctl enable --now denops-update.timer ;;
+  backup) backup "${2:-}" ;;
+  restore) [[ -f ${2:-} ]] || { say 'Usage: denops restore FILE'; exit 1; }; restore "$2" ;;
+  password) docker exec denops python -m app.password ;;
+  enroll) [[ -n ${2:-} ]] || { say 'Usage: denops enroll ID > join.json'; exit 1; }; docker exec denops python -m app.enroll "$2" ;;
+  logs) dc logs --tail "${2:-100}" ;;
+  restart) dc restart ;;
+  *) cat <<'H'
+denops status              what runs, and the health check
+denops update [VERSION]    back up, update, check, and go back if it fails
+denops rollback            return to the previous version
+denops auto-update on|off  nightly updates (on by default)
+denops backup [FILE]       database, keys and configuration in one private file
+denops restore FILE        put a backup back
+denops password            show the owner password
+denops enroll ID           connect another Docker host (prints a secret file)
+denops logs | restart
+H
+  ;;
+esac

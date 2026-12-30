@@ -1,0 +1,71 @@
+<!doctype html>
+<html lang="en" data-theme="studio">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="theme-color" content="#121618">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="DenOps">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<title>DenOps</title>
+<link rel="manifest" href="/manifest.webmanifest">
+<link rel="icon" href="/static/icon.svg" type="image/svg+xml">
+<link rel="apple-touch-icon" href="/static/icon-180.png">
+<link rel="stylesheet" href="/static/style.css?v={{VERSION}}">
+<script src="/static/app.js?v={{VERSION}}" defer></script>
+</head>
+<body>
+<a class="skip" href="#main">Skip to content</a>
+<div id="boot" class="boot"><span class="mark" aria-hidden="true"></span><p>Opening DenOps…</p></div>
+
+<section id="signin" class="signin" hidden>
+  <form id="signin-form">
+    <span class="mark" aria-hidden="true"></span>
+    <h1>DenOps</h1>
+    <label for="password">Owner password</label>
+    <input id="password" name="password" type="password" autocomplete="current-password" required>
+    <p id="signin-error" class="error" role="alert"></p>
+    <button class="button primary">Sign in</button>
+  </form>
+</section>
+
+<div id="app" class="app" hidden>
+  <aside class="rail" aria-label="Main">
+    <a class="brand" href="#overview"><span class="mark" aria-hidden="true"></span>DenOps</a>
+    <nav id="rail-nav"></nav>
+    <div class="rail-foot">
+      <button class="status-pill" data-act="status" type="button"><i class="dot"></i><span class="status-text"></span></button>
+      <button class="button quiet" data-act="automation" type="button" id="rail-stop"></button>
+      <a class="rail-settings" href="#settings">Settings</a>
+      <small>Version {{VERSION}} · {{REVISION}}</small>
+    </div>
+  </aside>
+  <header class="topbar">
+    <a class="brand" href="#overview"><span class="mark" aria-hidden="true"></span>DenOps</a>
+    <button class="status-pill" data-act="status" type="button"><i class="dot"></i><span class="status-text"></span></button>
+    <button class="icon-button" data-act="new-deploy" type="button" aria-label="Deploy something"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg></button>
+  </header>
+  <div id="banner" class="banner" role="status" hidden></div>
+  <main id="main" tabindex="-1"></main>
+  <nav class="tabs" id="tab-nav" aria-label="Main"></nav>
+</div>
+
+<dialog id="drawer" class="drawer" aria-labelledby="drawer-title">
+  <header><h2 id="drawer-title"></h2><button class="icon-button" data-act="close" type="button" aria-label="Close"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg></button></header>
+  <div id="drawer-body" class="drawer-body"></div>
+  <footer id="drawer-foot" class="drawer-foot" hidden></footer>
+</dialog>
+
+<dialog id="confirm" class="modal" aria-labelledby="confirm-title">
+  <form id="confirm-form" method="dialog">
+    <h2 id="confirm-title">Confirm it’s you</h2>
+    <p>This change needs your owner password.</p>
+    <label for="confirm-password">Owner password</label>
+    <input id="confirm-password" type="password" autocomplete="current-password" required>
+    <p id="confirm-error" class="error" role="alert"></p>
+    <div class="row-end"><button class="button" type="button" data-act="confirm-cancel">Cancel</button><button class="button primary" type="submit">Confirm</button></div>
+  </form>
+</dialog>
+<div id="toast" class="toast" role="status" aria-live="polite" hidden></div>
+</body>
+</html>

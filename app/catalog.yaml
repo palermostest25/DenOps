@@ -1,0 +1,38 @@
+# Reviewed templates. An entry can only be installed unattended after you approve it under Agent → Rules.
+- id: canary
+  name: DenOps canary
+  why: A tiny page used to prove that installs, checks and rollbacks work. Safe to remove at any time.
+  image: docker.io/traefik/whoami:v1.11.0
+  port: 80
+  memory: 32m
+  cpus: "0.10"
+  probe: {path: /, contains: Hostname}
+- id: changedetection
+  name: Changedetection.io
+  why: Watches any web page and tells you when it changes.
+  image: ghcr.io/dgtlmoon/changedetection.io:latest
+  port: 5000
+  memory: 512m
+  cpus: "0.50"
+  data: /datastore
+  probe: {path: /, contains: Change Detection}
+  covers: [changedetection]
+- id: myspeed
+  name: MySpeed
+  why: Tests your internet speed on a schedule and keeps the history.
+  image: docker.io/germannewsmaker/myspeed:latest
+  port: 5216
+  memory: 256m
+  cpus: "0.50"
+  data: /myspeed/data
+  probe: {path: /}
+  covers: [myspeed, speedtest-tracker, netronome]
+- id: ittools
+  name: IT Tools
+  why: Handy converters and generators for developers.
+  image: docker.io/corentinth/it-tools:latest
+  port: 80
+  memory: 64m
+  cpus: "0.25"
+  probe: {path: /, contains: IT Tools}
+  covers: [it-tools, ittools]

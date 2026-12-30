@@ -1,0 +1,32 @@
+# What DenOps watches. Copy to /opt/denops/lab/lab.yaml. It is re-read when it changes; no restart needed.
+# Tokens never go here: save them in the app under Settings → Connections. Everything below is optional.
+
+# Names, projects or images DenOps must stay away from entirely. Wildcards work.
+exclude: []            # - "private-*"
+
+# Executors this DenOps may use. The first is the one the installer sets up next to the core.
+agents:
+  - {id: local, name: DenOps box, url: "https://executor:8788", address: 192.0.2.10, role: sandbox}
+# - {id: box, name: Docker box, url: "https://192.0.2.20:8788", address: 192.0.2.20, parent: "pve:101"}
+
+# proxmox: {url: "https://192.0.2.3:8006", cert: proxmox.pem}
+# truenas: {url: "https://192.0.2.2", cert: truenas.pem}
+# rackpilot: {url: "https://192.0.2.4:8787", cert: rackpilot.pem}     # read-only: planned sleep is not an outage
+# prometheus: {url: "http://192.0.2.20:9090"}
+
+# Things without an API of their own. Their health comes only from the probes below.
+assets:
+  - {id: "net:router", kind: gateway, name: Router, address: 192.0.2.1}
+  - {id: "app:photos", kind: app, name: Photos, address: 192.0.2.20}
+
+# kind: http (exact), web (http or https), tcp, ping, tls (certificate expiry).  expect: {status, contains, json}
+probes:
+  - {asset: "app:photos", kind: http, target: "http://192.0.2.20:2283/healthz", expect: {json: {status: ok}}}
+
+# Which repository a service is built from, when its image does not say so. mode: track or pinned.
+links: []              # - {asset: "app:photos", repo: example/photos, ref: main, mode: track}
+# github: {owner: example}
+
+always_on: []          # stays on while the rack sleeps, so an outage still counts
+no_auto_probe: []
+# ai: {url: "https://gateway.example/v1", model: small-model}
