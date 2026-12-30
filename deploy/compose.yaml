@@ -17,6 +17,7 @@ services:
     tmpfs: [/tmp]
     cap_drop: [ALL]
     security_opt: ["no-new-privileges:true"]
+    sysctls: {net.ipv4.ping_group_range: 0 65535}   # ping without privileges, also when Docker itself runs in an LXC container
     mem_limit: 512m
     logging: &logs {driver: json-file, options: {max-size: 10m, max-file: "3"}}
   executor:

@@ -25,6 +25,7 @@ chmod +x /tmp/stub/*; export PATH=/tmp/stub:$PATH SOURCE=$PWD
 DENOPS_VERSION=0.0.1 PUBLIC_URL="https://$ip:8443" bash deploy/install.sh
 export DENOPS_PASSWORD; DENOPS_PASSWORD=$(denops password)
 [[ $(docker inspect -f '{{.HostConfig.RestartPolicy.Name}}' denops denops-executor | sort -u) == unless-stopped ]]
+docker exec denops python -c 'import socket; socket.socket(socket.AF_INET, socket.SOCK_DGRAM, socket.IPPROTO_ICMP)'
 if docker inspect -f '{{range .Mounts}}{{.Source}} {{end}}' denops | grep docker.sock; then exit 1; fi
 [[ $(docker inspect -f '{{.Config.User}}' denops) == denops ]]
 python -m tests.live "https://$ip:8443" --ca $H/data/tls/ca.crt --shell 'bash -c'

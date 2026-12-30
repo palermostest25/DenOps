@@ -93,6 +93,10 @@ def test_reads_work_with_real_shapes(web, lab, run):
 
 def test_healthz_is_honest(web):
     assert web.get('/healthz').status_code == 503               # no loops are running in this test
+    assert web.get('/healthz').json()['status'] == 'starting'
+    from app import loops
+    loops.born -= 301
+    assert web.get('/healthz').json()['status'] == 'stalled'
 
 
 # ---- redaction

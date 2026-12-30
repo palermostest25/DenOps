@@ -110,9 +110,10 @@ def judge(a, attrs, probes, fresh, collector, now):
         return 'ok', 'Its own health check passes.'
     if a['kind'] in ('metrics source', 'docker host', 'controller') or a['kind'] == 'host' and not attrs.get('declared'):
         return 'ok', 'Reporting.'
+    head = 'Listed by hand' if attrs.get('declared') else 'Running'
     if never:
-        return 'unverified', f"Running, but it has never answered DenOps ({never[0]['detail'][:80]})."
-    return 'unverified', 'Running, but nothing checks whether it works.'
+        return 'unverified', f"{head}, but it has never answered DenOps ({never[0]['detail'][:80]})."
+    return 'unverified', f'{head}, but nothing checks whether it works.'
 
 
 def severity(a, status):

@@ -9,6 +9,7 @@ from .net import client
 from .security import redact, secret
 
 beat = {}
+born = time.time()
 errors = {}
 jobs = set()
 switch_at = 0
@@ -144,6 +145,11 @@ def backup(keep=14):
 def healthy(now=None):
     now = now or time.time()
     return now - beat.get('rules', 0) < 180 and now - beat.get('probes', 0) < 300
+
+
+def starting(now=None):
+    """The first round of checks has not finished yet."""
+    return not beat.get('probes') and (now or time.time()) - born < 300
 
 
 async def start():

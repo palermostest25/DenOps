@@ -59,5 +59,5 @@ for _ in $(seq 1 40); do curl -fsSk --max-time 5 "https://127.0.0.1:$(sed -n 's/
 docker compose --env-file .env up -d
 systemctl enable --now denops-update.timer denops-backup.timer >/dev/null 2>&1
 echo
-denops status
+/usr/local/bin/denops status
 echo "Open $(sed -n 's/^PUBLIC_URL=//p' .env)  Password: denops password"

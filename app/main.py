@@ -117,7 +117,7 @@ def health():
         return JSONResponse({'status': 'unavailable'}, 503)
     ok = loops.healthy()
     s = seen.get('status') or {}
-    body = {'status': 'ok' if ok else 'stalled', 'worker_alive': ok, 'version': c.VERSION, 'revision': c.REVISION, 'planned_sleep': {'from': engine._stamp(s.get('next_shutdown')), 'to': engine._stamp(s.get('next_start'))} if s.get('armed') and s.get('schedule_armed') else None}
+    body = {'status': 'ok' if ok else 'starting' if loops.starting() else 'stalled', 'worker_alive': ok, 'version': c.VERSION, 'revision': c.REVISION, 'planned_sleep': {'from': engine._stamp(s.get('next_shutdown')), 'to': engine._stamp(s.get('next_start'))} if s.get('armed') and s.get('schedule_armed') else None}
     return JSONResponse(body, 200 if ok else 503)
 
 

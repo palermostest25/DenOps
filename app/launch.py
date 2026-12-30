@@ -64,7 +64,7 @@ def main():
     keys()
     init()
     if not c.file_secret('admin-password'):
-        print('DenOps made an owner password. Read it once with: python -m app.password', flush=True)
+        print('The owner password was made by DenOps. Read it with: denops password', flush=True)
     hosts = [h for h in {urlparse(c.PUBLIC_URL).hostname, *os.getenv('TLS_HOSTS', '').split(',')} if h]
     extra = {}
     if hosts:
