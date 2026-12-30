@@ -333,3 +333,10 @@ def test_a_live_source_takes_over_a_listed_item(lab, run):
         db.execute("UPDATE assets SET source='docker-box' WHERE id='ct:box/web'")
     run(collect.run('static', collect.static, 300, {}))
     assert one("SELECT source FROM assets WHERE id='ct:box/web'")['source'] == 'docker-box' and one("SELECT gone_at FROM assets WHERE id='ct:box/web'")['gone_at'] is None
+
+
+def test_a_stuck_shutdown_does_not_mute_everything():
+    from app.collect import schedule
+    job = {'kind': 'shutdown', 'state': 'blocked', 'dismissible': True}
+    assert schedule({'job': job})['activity'] == 'idle'
+    assert schedule({'job': {'kind': 'shutdown', 'state': 'running'}})['activity'] == 'shutdown'

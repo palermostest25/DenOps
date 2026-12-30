@@ -186,6 +186,8 @@ def schedule(s):
     """RackPilot's status -> the few facts DenOps keeps."""
     routine, job, asleep = s.get('routine') or {}, s.get('job') or {}, s.get('asleep') or {}
     coming = routine.get('next') or {}
+    if job.get('state') in ('blocked', 'failed', 'completed', 'cancelled', 'canceled', 'skipped') or job.get('dismissible'):
+        job = {}                                       # it is over or stuck; RackPilot only keeps showing it until you dismiss it
     return {'activity': (job['kind'] if job.get('kind') in ('shutdown', 'startup') else 'other') if job else 'asleep' if asleep else 'idle', 'armed': bool(s.get('armed')),
             'schedule_armed': bool(routine.get('armed')), 'next_shutdown': coming.get('at'), 'next_start': asleep.get('wake_at') or coming.get('wake_at'), 'version': s.get('version')}
 
