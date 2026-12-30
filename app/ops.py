@@ -8,7 +8,7 @@ import time
 from pathlib import Path
 import httpx
 import yaml
-from . import config as c, db as d, policy, probe, registry
+from . import collect, config as c, db as d, policy, probe, registry
 from .net import client, executor
 from .security import canonical, make_grant, redact, secret, sha
 
@@ -482,6 +482,10 @@ async def execute(jid):
         sid, now = f"{plan['target']}/{plan['service']}", time.time()
         if plan['action'] == 'remove':
             db.execute('UPDATE services SET removed_at=? WHERE id=?', (now, sid))
+            for a in db.execute("SELECT * FROM assets WHERE parent=? AND kind='container' AND gone_at IS NULL", ('docker:' + plan['target'],)).fetchall():
+                attrs = json.loads(a['attrs'])
+                if attrs.get('managed') and attrs.get('project') == plan['service']:
+                    collect.retire(db, a, now)
         elif plan['action'] != 'restart':
             good = body.get('release') if plan['action'] == 'rollback' else plan['id']
             db.execute('INSERT INTO services VALUES(?,?,?,?,?,?,?,?,NULL) ON CONFLICT(id) DO UPDATE SET good_plan=excluded.good_plan,current_plan=excluded.current_plan,probe=excluded.probe,source=excluded.source,removed_at=NULL',
@@ -601,7 +605,8 @@ async def autopilot(memo):
         memo['updates'] = time.time()
     if memo.get('ideas', 0) < time.time() - 6 * 3600:
         memo['ideas'] = time.time()
-        await ideas(policies)
+        if await ideas(policies) is False:
+            memo['ideas'] -= 6 * 3600 - 300
 
 
 async def run_rule(action, s, rule, incident=None, pid=None):
@@ -647,7 +652,8 @@ async def ideas(policies):
     """Suggest one useful service that nothing in the inventory already covers. Quietly: it appears under Deploys."""
     with d.connect() as db:
         names = ' '.join(r[0].lower() for r in db.execute("SELECT name FROM assets WHERE gone_at IS NULL"))
-        seen = {json.loads(r[0])['source'].get('template') for r in db.execute("SELECT body FROM plans WHERE action='install'")}
+        seen = {json.loads(r[0])['source'].get('template') for r in db.execute("SELECT body FROM plans WHERE action='install' AND NOT (state='blocked' AND created_at<?)", (time.time() - 86400,))}
+        ready = {r[0].removeprefix('docker-') for r in db.execute("SELECT name FROM collectors WHERE name LIKE 'docker-%' AND state='ok' AND last_ok>?", (time.time() - 300,))}
         approved, count = set(d.get(db, 'catalog_approved') or []), db.execute('SELECT COUNT(*) FROM services WHERE removed_at IS NULL').fetchone()[0]
         limit = d.get(db, 'limits')['max_installs']
     if count >= limit:
@@ -656,6 +662,8 @@ async def ideas(policies):
         if t['id'] in seen or t['id'] == 'canary' or any(x in names for x in t.get('covers', [])):
             continue
         target = next((a for a, p in policies.items() if p['auto_install'] and t['id'] in approved), None)
+        if (target or place()) not in ready:
+            return False                             # its host has not answered yet; try again in five minutes
         try:
             pid = await build({'template': t['id']}, target or place(), t['id'], 'rule:auto_install' if target else 'denops')
             if target:

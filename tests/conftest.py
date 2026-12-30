@@ -19,10 +19,13 @@ class World:
     """A pretend Docker host: remembers what runs, and whether each image works."""
     def __init__(self):
         self.up, self.broken, self.log, self.tag, self.crash = {}, set(), [], 'v1', None
+        self.memory = 1
 
     async def docker(self, method, path, **kw):
         if path == '/version':
             return {'Version': '29.0'}
+        if path == '/info':
+            return {'MemTotal': self.memory}
         if path == '/containers/json':
             want = json.loads((kw.get('params') or {}).get('filters', '{}')).get('label', [''])[0].partition('project=')[2]
             return [{'Id': n, 'Names': ['/' + n], 'ImageID': x['image'], 'Image': x['image'], 'Labels': {'com.docker.compose.project': n}, 'Ports': [{'PublicPort': x['port'], 'Type': 'tcp', 'IP': '0.0.0.0'}]}

@@ -273,11 +273,22 @@ def reconcile(db, source, seen, now=None):
         db.execute('UPDATE assets SET kind=?,name=?,parent=?,source=?,state=?,reason=?,attrs=?,observed_at=?,state_since=?,gone_at=NULL WHERE id=?',
                    (a['kind'], a['name'], a['parent'], source, a['state'], a['reason'], attrs, now, since, a['id']))
     ids = {a['id'] for a in seen}
-    for r in db.execute('SELECT id,name,observed_at,kind FROM assets WHERE source=? AND gone_at IS NULL', (source,)).fetchall():
-        if r['id'] not in ids and (r['observed_at'] or 0) < now - MISSING_AFTER:
-            db.execute('UPDATE assets SET gone_at=? WHERE id=?', (now, r['id']))
-            db.execute('DELETE FROM probes WHERE asset=? AND origin=?', (r['id'], 'auto'))
-            d.note(db, 'asset', r['id'], f"{r['name']} was removed.", at=now)
+    for r in db.execute('SELECT * FROM assets WHERE source=? AND gone_at IS NULL', (source,)).fetchall():
+        if r['id'] not in ids and ((r['observed_at'] or 0) < now - MISSING_AFTER or replaced(db, r)):
+            retire(db, r, now)
+
+
+def replaced(db, a):
+    """DenOps itself removed or replaced this container since it was last seen, so its absence is expected."""
+    attrs = json.loads(a['attrs'])
+    return bool(attrs.get('managed')) and db.execute('SELECT 1 FROM jobs j JOIN plans p ON p.id=j.plan WHERE p.target=? AND p.service=? AND j.finished_at>=?',
+                                                     ((a['parent'] or '').removeprefix('docker:'), attrs.get('project'), a['observed_at'] or 0)).fetchone() is not None
+
+
+def retire(db, a, now):
+    db.execute('UPDATE assets SET gone_at=? WHERE id=?', (now, a['id']))
+    db.execute('DELETE FROM probes WHERE asset=? AND origin=?', (a['id'], 'auto'))
+    d.note(db, 'asset', a['id'], f"{a['name']} was removed.", at=now)
 
 
 async def run(name, fn, interval, memo):

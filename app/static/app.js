@@ -125,6 +125,7 @@ function pill() {
   else if (!S.healthy) [tone, text] = ['warn', 'Starting up']
   else if (u) [tone, text] = [S.incidents.some(i => !snoozed(i) && ['critical', 'high'].includes(i.severity)) ? 'down' : 'warn', plural(u, 'problem')]
   else if (S.sleep) [tone, text] = ['maintenance', 'Planned sleep']
+  else if (S.counts.down && !S.incidents.length) [tone, text] = ['warn', 'Checking']
   else if (!proven()) [tone, text] = ['unverified', 'Nothing proven yet']
   for (const p of $$('.status-pill')) { $('.dot', p).className = 'dot ' + tone; $('.status-text', p).textContent = text; p.setAttribute('aria-label', `Status: ${text}. Open details`) }
 }
@@ -145,7 +146,7 @@ const meter = (label, used, total) => total ? `<div class="meter ${used / total 
 function overview() {
   const u = urgent(), rest = S.incidents.filter(i => !u.includes(i)), missing = S.collectors.filter(c => c.state === 'missing'), c = S.counts
   const total = Object.values(c).reduce((a, b) => a + b, 0), blind = (c.stale || 0) + (c.unknown || 0)
-  const head = u.length ? `${plural(u.length, 'thing')} ${u.length === 1 ? 'needs' : 'need'} attention` : S.plans.length ? `${plural(S.plans.length, 'plan')} waiting for you` : total && proven() ? 'Nothing needs you' : 'Still finding out'
+  const head = u.length ? `${plural(u.length, 'thing')} ${u.length === 1 ? 'needs' : 'need'} attention` : S.plans.length ? `${plural(S.plans.length, 'plan')} waiting for you` : c.down && !S.incidents.length ? 'Checking a problem' : total && proven() ? 'Nothing needs you' : 'Still finding out'
   const chip = (n, s, text) => n ? `<a class="chip" href="#services/${s}"><i class="dot ${s}"></i>${n} ${text}</a>` : ''
   return `<div class="page-head"><h1>${head}</h1><p class="sub">${S.sleep ? esc(S.sleep) : `Checked ${ago(Math.max(0, ...S.collectors.map(x => x.last_ok || 0)))}`}</p></div>
   <div class="chips">${chip(c.ok, 'ok', 'proven working')}${chip(c.down, 'down', 'down')}${chip(c.affected, 'affected', 'affected')}${chip(c.warn, 'warn', 'need attention')}${chip(c.unverified, 'unverified', 'not proven')}${chip(c.maintenance, 'maintenance', 'in planned downtime')}${chip(blind, c.stale ? 'stale' : 'unknown', 'out of sight')}</div>

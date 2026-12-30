@@ -2,7 +2,7 @@ import asyncio
 import json
 import time
 import pytest
-from app import agent, config as c, db as d, engine, ops, policy, security
+from app import agent, collect, config as c, db as d, engine, ops, policy, security
 from conftest import DIGEST, approve, install, one, put_asset
 
 
@@ -132,6 +132,28 @@ def test_removal_is_safe_to_repeat(lab, run):
         await install('v1')
         assert (await ops.act('box', 'remove', 'app', {}, 'j1'))['kept']
         assert (await ops.act('box', 'remove', 'app', {'attempt': 2}, 'j1'))['kept'] is None
+    run(go())
+
+
+def test_what_denops_removed_is_not_reported_down(lab, run):
+    async def look():
+        seen = await collect.docker_agent({'secret': lambda k: 'agent-secret', 'memo': {}}, c.lab()['agents'][0])
+        with d.connect(True) as db:
+            collect.reconcile(db, 'docker-box', seen)
+            return seen, {r[0] for r in db.execute("SELECT id FROM assets WHERE kind='container' AND gone_at IS NULL")}
+
+    async def go():
+        await install('v1')
+        lab.up['other'] = {'image': 'x@sha256:' + '1' * 64, 'port': 8080}
+        seen, there = await look()
+        assert there == {'ct:box/app', 'ct:box/other'}
+        assert seen[0]['attrs'].get('mem_total') is None            # the whole machine's memory, seen from a guest, is not this host's
+        del lab.up['other']
+        jid = approve(await ops.simple_plan('remove', 'box', 'app', 'device:x'))
+        assert await ops.work() == [jid] and await ops.execute(jid) == 'done'
+        with d.connect() as db:
+            assert [r[0] for r in db.execute("SELECT id FROM assets WHERE kind='container' AND gone_at IS NULL")] == ['ct:box/other']
+        assert (await look())[1] == {'ct:box/other'}                # somebody else removed this one, so it still counts for a while
     run(go())
 
 
@@ -308,6 +330,9 @@ def test_trusted_update_rolls_out_only_with_passing_checks(lab, run):
 def test_new_services_install_themselves_only_when_approved(lab, run):
     async def go():
         policies = {'box': ops.DEFAULT_POLICY | {'auto_install': True}}
+        assert await ops.ideas(policies) is False and one('SELECT * FROM plans') is None      # the host has not answered yet
+        with d.connect(True) as db:
+            db.execute("INSERT INTO collectors(name,last_try,last_ok,error,state,interval,assets) VALUES('docker-box',?,?,'','ok',45,1)", (time.time(), time.time()))
         await ops.ideas(policies)
         p = one("SELECT * FROM plans WHERE action='install'")
         assert p['state'] == 'proposed' and p['origin'] == 'denops' and not lab.up             # proposed, not approved in the catalogue

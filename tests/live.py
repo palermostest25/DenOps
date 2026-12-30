@@ -165,5 +165,9 @@ need(http.get('/api/job/' + jid).json()['state'] in ('held', 'queued') and answe
 post('/api/automation', {'on': True})
 j = follow(jid)
 need(j['state'] == 'done' and not answers(url), 'after resuming, the canary was removed')
+time.sleep(100)                                    # two inventory rounds and several checks later
+rows = http.get('/api/services').json()
+rows = rows if isinstance(rows, list) else next(v for v in rows.values() if isinstance(v, list))
+need(not [r for r in rows if NAME in r['name']] and not [i for i in http.get('/api/state').json()['incidents'] if NAME in i['title']], 'what you removed is not reported as a problem')
 need(http.get('/api/activity?view=audit').json()['intact'], 'the audit trail is complete')
 print('All live checks passed.')

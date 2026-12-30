@@ -125,8 +125,10 @@ async def inventory():
     for line in Path('/proc/meminfo').read_text().splitlines():
         k, v = line.split(':')
         mem[k] = int(v.split()[0]) * 1024
+    # Docker inside an LXC guest sees the memory of the whole physical machine here. No number is better than a wrong one.
+    own_mem = abs((await docker('GET', '/info'))['MemTotal'] - mem['MemTotal']) < mem['MemTotal'] * 0.05
     return {'agent': {'id': ID, 'version': c.VERSION, 'stopped': (STATE / 'STOP').exists(), 'limits': LIMITS, 'services': mine()}, 'docker': (await docker('GET', '/version'))['Version'],
-            'disk': {'total': disk.total, 'used': disk.used, 'free': disk.free}, 'memory': {'total': mem['MemTotal'], 'used': mem['MemTotal'] - mem['MemAvailable']}, 'containers': sorted(out, key=lambda x: x['name'])}
+            'disk': {'total': disk.total, 'used': disk.used, 'free': disk.free}, 'memory': {'total': mem['MemTotal'], 'used': mem['MemTotal'] - mem['MemAvailable']} if own_mem else {'total': None, 'used': None}, 'containers': sorted(out, key=lambda x: x['name'])}
 
 
 def mine():
