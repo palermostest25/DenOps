@@ -38,7 +38,9 @@ if denops update 0.0.3; then exit 1; fi; denops health | grep '"version":"0.0.2"
 denops rollback; denops health | grep '"version":"0.0.1"'
 echo '--- backup and restore'
 before=$(docker exec denops python -c "import sqlite3; print(sqlite3.connect('/data/denops.sqlite3').execute('SELECT COUNT(*) FROM audit').fetchone()[0])")
-f=$(denops backup); docker stop denops >/dev/null; rm -rf $H/data/denops.sqlite3* $H/data/.runtime.json; denops restore "$f"
+f=$(denops backup); docker stop denops >/dev/null
+n=$(ls $H/backups | wc -l); if denops backup; then echo 'a backup without a database passed'; exit 1; fi; if denops update 0.0.2; then exit 1; fi; [[ $(ls $H/backups | wc -l) == "$n" ]]
+rm -rf $H/data/denops.sqlite3* $H/data/.runtime.json; denops restore "$f"
 after=$(docker exec denops python -c "import sqlite3; print(sqlite3.connect('/data/denops.sqlite3').execute('SELECT COUNT(*) FROM audit').fetchone()[0])")
 [[ $after -ge $before && $(denops password) == "$DENOPS_PASSWORD" ]]; echo "audit entries before $before, after $after; same password"
 echo 'Installation checks passed.'

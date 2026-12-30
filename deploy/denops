@@ -24,15 +24,18 @@ wait_for() {      # healthy, on the expected version, with its executor up
 
 backup() {        # one archive with the database, its keys and the configuration; keeps the newest 14
   local out=${1:-$HOME_DIR/backups/denops-$(date -u +%Y%m%dT%H%M%SZ).tar.gz} tmp
-  mkdir -p backups && chmod 700 backups
-  tmp=$(mktemp -d); trap 'rm -rf "$tmp"' RETURN
-  mkdir "$tmp/data"
-  docker exec denops python -c "import sqlite3; a=sqlite3.connect('/data/denops.sqlite3'); b=sqlite3.connect('/data/copy.tmp'); a.backup(b); b.close()"
-  mv data/copy.tmp "$tmp/data/denops.sqlite3"
-  cp -a data/.runtime.json data/tls "$tmp/data/"
-  [[ -d data/executors ]] && cp -a data/executors "$tmp/data/"
-  tar -C "$tmp" -czf "$out" data -C "$HOME_DIR" .env compose.yaml lab join
-  chmod 600 "$out"
+  # Every step is checked by hand: bash ignores `set -e` inside $(backup) and in conditions.
+  mkdir -p backups && chmod 700 backups || return 1
+  tmp=$(mktemp -d) || return 1
+  if mkdir "$tmp/data" &&
+    docker exec denops python -c "import sqlite3; a=sqlite3.connect('/data/denops.sqlite3'); b=sqlite3.connect('/data/copy.tmp'); a.backup(b); b.close()" &&
+    mv data/copy.tmp "$tmp/data/denops.sqlite3" &&
+    cp -a data/.runtime.json data/tls "$tmp/data/" &&
+    { [[ ! -d data/executors ]] || cp -a data/executors "$tmp/data/"; } &&
+    (umask 077; tar -C "$tmp" -czf "$out.part" data -C "$HOME_DIR" .env compose.yaml lab join) &&
+    mv "$out.part" "$out"
+  then rm -rf "$tmp"
+  else rm -rf "$tmp" "$out.part"; echo 'The backup failed; nothing was changed.' >&2; return 1; fi
   ls -1t backups/denops-*.tar.gz | tail -n +15 | xargs -r rm --
   echo "$out"
 }
@@ -53,9 +56,9 @@ restore() {
 switch() {        # to version $1; goes back by itself when the new one is not healthy
   local new=$1 old before; old=$(get DENOPS_TAG); before=$(get DENOPS_PREVIOUS)
   [[ $new == "$old" ]] && { say "Already on $new."; return 0; }
-  local saved; saved=$(backup); say "Backup: $saved"
-  DENOPS_TAG=$new dc pull -q
-  curl -fsSL "https://raw.githubusercontent.com/$REPO/v$new/deploy/compose.yaml" -o compose.new
+  local saved; saved=$(backup) || return 1; say "Backup: $saved"
+  DENOPS_TAG=$new dc pull -q || return 1
+  curl -fsSL "https://raw.githubusercontent.com/$REPO/v$new/deploy/compose.yaml" -o compose.new || return 1
   cp compose.yaml compose.previous; mv compose.new compose.yaml
   put DENOPS_PREVIOUS "$old"; put DENOPS_TAG "$new"
   if dc up -d && wait_for "$new"; then say "Now on $new."; return 0; fi
