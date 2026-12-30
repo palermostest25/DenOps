@@ -51,7 +51,7 @@ restore() {
 }
 
 switch() {        # to version $1; goes back by itself when the new one is not healthy
-  local new=$1 old; old=$(get DENOPS_TAG)
+  local new=$1 old before; old=$(get DENOPS_TAG); before=$(get DENOPS_PREVIOUS)
   [[ $new == "$old" ]] && { say "Already on $new."; return 0; }
   local saved; saved=$(backup); say "Backup: $saved"
   DENOPS_TAG=$new dc pull -q
@@ -60,7 +60,7 @@ switch() {        # to version $1; goes back by itself when the new one is not h
   put DENOPS_PREVIOUS "$old"; put DENOPS_TAG "$new"
   if dc up -d && wait_for "$new"; then say "Now on $new."; return 0; fi
   say "$new did not become healthy. Going back to $old."
-  mv compose.previous compose.yaml; put DENOPS_TAG "$old"; put DENOPS_SKIP "$new"
+  mv compose.previous compose.yaml; put DENOPS_TAG "$old"; put DENOPS_PREVIOUS "$before"; put DENOPS_SKIP "$new"
   dc up -d; wait_for "$old" || say 'The earlier version is not healthy either. Run: denops logs'
   return 1
 }
