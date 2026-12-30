@@ -54,7 +54,7 @@ systemctl daemon-reload
 cd $H
 docker compose --env-file .env pull -q
 docker compose --env-file .env up -d core
-for i in $(seq 1 40); do curl -fsSk --max-time 5 "https://127.0.0.1:$(sed -n 's/^DENOPS_PORT=//p' .env)/healthz" >/dev/null 2>&1 && break; sleep 3; done
+for _ in $(seq 1 40); do curl -fsSk --max-time 5 "https://127.0.0.1:$(sed -n 's/^DENOPS_PORT=//p' .env)/healthz" >/dev/null 2>&1 && break; sleep 3; done
 [[ -f join/join.json ]] || { (umask 077; docker exec denops python -m app.enroll local >join/join.new); mv join/join.new join/join.json; }
 docker compose --env-file .env up -d
 systemctl enable --now denops-update.timer denops-backup.timer >/dev/null 2>&1

@@ -1,4 +1,6 @@
-"""A pretend lab with the real app around it, for looking at the interface: python -m tests.demo [port]
+"""A pretend lab with the real app around it, for looking at the interface: python -m tests.demo [port] [--tls HOST]
+
+With --tls it serves HTTPS like a real installation and prints a pairing link for a phone or simulator.
 
 Nothing here touches Docker, a network or an account. The rules, plans, approvals and jobs are the real ones.
 """
@@ -10,6 +12,7 @@ import sys
 import tempfile
 import time
 from pathlib import Path
+from urllib.parse import urlencode
 
 root = Path(tempfile.mkdtemp(prefix='denops-demo-'))
 for name in ('data', 'lab', 'secrets', 'stacks'):
@@ -20,7 +23,7 @@ os.environ.update(DATA_DIR=str(root / 'data'), LAB_DIR=str(root / 'lab'), SECRET
 
 import httpx   # noqa: E402
 import uvicorn   # noqa: E402
-from app import agent, collect, db as d, engine, loops, main, ops, probe, registry, security   # noqa: E402
+from app import agent, collect, db as d, engine, launch, loops, main, ops, probe, registry, security   # noqa: E402
 from tests.conftest import DIGEST, World, put_asset, put_probe   # noqa: E402
 
 GB = 10 ** 9
@@ -61,8 +64,11 @@ def fill():
 
 
 async def main_():
-    port = int(sys.argv[1]) if len(sys.argv) > 1 else 18443
-    main.c.PUBLIC_URL = f'http://localhost:{port}'
+    args = sys.argv[1:]
+    host = args.pop(args.index('--tls') + 1) if '--tls' in args else None
+    port = int(next((a for a in args if a.isdigit()), 18443))
+    main.c.PUBLIC_URL = f'https://{host}:{port}' if host else f'http://localhost:{port}'
+    extra = dict(zip(('ssl_certfile', 'ssl_keyfile'), launch.tls(root / 'data' / 'tls', [host]))) if host else {}
     security.keys()
     d.init()
     (root / 'secrets' / 'agent-token').write_text('agent-secret')
@@ -113,8 +119,14 @@ async def main_():
             await asyncio.sleep(20)
             fill()
     asyncio.create_task(refresh())
-    print(f'http://localhost:{port}  password: demo-password', flush=True)
-    await uvicorn.Server(uvicorn.Config(main.app, host='127.0.0.1', port=port, log_level='warning')).serve()
+    if host:
+        with d.connect(True) as db:
+            for n in range(5):
+                db.execute("INSERT INTO pairings VALUES(?,'device',?,'{}')", (security.sha(f'DEMO23456{n + 2}'), time.time() + 86400))
+        for n in range(5):
+            print('PAIR denops://pair?' + urlencode({'url': main.c.PUBLIC_URL, 'code': f'DEMO23456{n + 2}', 'pin': main.ca_pin()}))
+    print(f'{main.c.PUBLIC_URL}  password: demo-password', flush=True)
+    await uvicorn.Server(uvicorn.Config(main.app, host='127.0.0.1', port=port, log_level='warning', **extra)).serve()
 
 
 if __name__ == '__main__':

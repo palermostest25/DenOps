@@ -1,0 +1,204 @@
+name: Test and release
+on:
+  push:
+    branches: [main]
+    tags: ['v*.*.*']
+  pull_request:
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.ref_type != 'tag' }}
+
+jobs:
+  test:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v6
+        with: {persist-credentials: false}
+      - uses: actions/setup-python@v6
+        with: {python-version: '3.13', cache: pip}
+      - run: pip install -r requirements-dev.txt pip-audit
+      - run: python -m pytest -q
+      - run: shellcheck -S warning deploy/denops deploy/*.sh tests/install.sh
+      - name: Known vulnerabilities in dependencies
+        run: pip-audit -r requirements.txt
+
+  browser:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v6
+        with: {persist-credentials: false}
+      - uses: actions/setup-python@v6
+        with: {python-version: '3.13', cache: pip}
+      - uses: actions/setup-node@v6
+        with: {node-version: 24}
+      - run: |
+          pip install -r requirements-dev.txt
+          cd "$RUNNER_TEMP" && npm init -y >/dev/null && npm install --no-audit playwright@1 && npx playwright install --with-deps chromium
+      - name: Use the interface like a person, on a phone and a desktop
+        run: |
+          python -m tests.demo 18443 >demo.log 2>&1 &
+          for i in $(seq 30); do curl -fs localhost:18443/healthz && break; sleep 1; done
+          NODE_PATH="$RUNNER_TEMP/node_modules" node tests/browser.cjs
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with: {name: web-screenshots, path: screenshots/}
+
+  install:
+    # The real images on a real Docker host: installs, approvals, rollback, crash recovery, alerts, update and restore.
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v6
+        with: {persist-credentials: false}
+      - uses: actions/setup-python@v6
+        with: {python-version: '3.13', cache: pip}
+      - run: pip install httpx==0.28.1
+      - run: sudo env "PATH=$PATH" bash tests/install.sh
+
+  android:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v6
+        with: {persist-credentials: false}
+      - uses: actions/setup-python@v6
+        with: {python-version: '3.13', cache: pip}
+      - uses: actions/setup-java@v5
+        with: {distribution: temurin, java-version: 21}
+      - uses: android-actions/setup-android@v3
+        with: {packages: 'platform-tools platforms;android-36 build-tools;36.0.0'}
+      - uses: gradle/actions/setup-gradle@v5
+      - name: Test, lint and build
+        working-directory: mobile/android
+        env:
+          KEYSTORE_B64: ${{ secrets.ANDROID_KEYSTORE_B64 }}
+          DENOPS_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+        run: |
+          (cd ../.. && pip install -q -r requirements.txt && PYTHONPATH=. python scripts/test-certificates.py)
+          VERSION=0.0.0
+          if [[ $GITHUB_REF_TYPE == tag ]]; then VERSION=${GITHUB_REF_NAME#v}; fi
+          IFS=. read -r major minor patch <<<"$VERSION"
+          export DENOPS_VERSION=$VERSION DENOPS_VERSION_CODE=$((major * 10000 + minor * 100 + patch + 1))
+          # Every release needs the same key, or phones refuse the update.
+          if [[ -n $KEYSTORE_B64 ]]; then
+            echo "$KEYSTORE_B64" | base64 -d >"$RUNNER_TEMP/release.jks"
+            export DENOPS_KEYSTORE=$RUNNER_TEMP/release.jks
+          elif [[ $GITHUB_REF_TYPE == tag ]]; then
+            echo 'ANDROID_KEYSTORE_B64 is not set' >&2; exit 1
+          fi
+          ./gradlew --no-daemon testDebugUnitTest lintRelease assembleRelease
+          mkdir -p "$GITHUB_WORKSPACE/out"
+          cp app/build/outputs/apk/release/app-release.apk "$GITHUB_WORKSPACE/out/DenOps-android.apk"
+          rm -f "$RUNNER_TEMP/release.jks"
+          "$(find "$ANDROID_HOME/build-tools" -name apksigner | sort | tail -1)" verify --print-certs "$GITHUB_WORKSPACE/out/DenOps-android.apk" | head -3
+      - uses: actions/upload-artifact@v7
+        with: {name: android, path: out/, if-no-files-found: error}
+
+  ios:
+    runs-on: macos-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v6
+        with: {persist-credentials: false}
+      - uses: actions/setup-python@v6
+        with: {python-version: '3.13', cache: pip}
+      - run: |
+          pip install -q -r requirements-dev.txt
+          PYTHONPATH=. python scripts/test-certificates.py
+          brew install xcodegen
+          cd mobile/ios && xcodegen generate
+      - name: Unit tests on the simulator
+        working-directory: mobile/ios
+        run: |
+          sim=$(xcrun simctl list devices available -j | python3 -c 'import json,sys; d=json.load(sys.stdin)["devices"]; print(next(x["udid"] for r in sorted(d, reverse=True) if "iOS" in r for x in d[r] if x["name"].startswith("iPhone")))')
+          echo "SIM=$sim" >>"$GITHUB_ENV"
+          xcodebuild test -project DenOps.xcodeproj -scheme DenOps -destination "id=$sim" -derivedDataPath sim -quiet
+      - name: Pair with a real server and use it
+        run: |
+          python -m tests.demo 18444 --tls 127.0.0.1 >demo.log 2>&1 &
+          for i in $(seq 30); do curl -fsk https://127.0.0.1:18444/healthz && break; sleep 1; done
+          app=$(find mobile/ios/sim/Build/Products -name DenOps.app -path '*iphonesimulator*' | head -1)
+          id=io.github.palermostest25.denops
+          xcrun simctl boot "$SIM" || true
+          xcrun simctl bootstatus "$SIM" -b
+          xcrun simctl install "$SIM" "$app"
+          mkdir -p screenshots
+          shot() { sleep "$2"; xcrun simctl io "$SIM" screenshot "screenshots/$1.png"; xcrun simctl terminate "$SIM" $id || true; }
+          xcrun simctl launch "$SIM" $id; shot start 5
+          xcrun simctl launch "$SIM" $id -quiet YES -pair "$(sed -n 's/^PAIR //p' demo.log | head -1)"; shot overview 20
+          for v in services deploys agent settings 'service/ct:box/dashboard'; do xcrun simctl launch "$SIM" $id -open "$v"; shot "$(basename "$v")" 10; done
+          # The server's own record proves the phone paired and signed in over the pinned certificate.
+          curl -fsk -c jar -H 'Content-Type: application/json' -d '{"password":"demo-password"}' https://127.0.0.1:18444/api/login
+          curl -fsk -b jar https://127.0.0.1:18444/api/devices | tee devices.json
+          python -c "import json,time; d=json.load(open('devices.json')); assert any(x['kind']=='app' and x['seen_at'] for x in d), d"
+          xcrun simctl spawn "$SIM" launchctl list >/dev/null
+          kill %1; xcrun simctl launch "$SIM" $id; shot unreachable 10
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with: {name: ios-screenshots, path: screenshots/}
+      - name: Build the unsigned IPA
+        working-directory: mobile/ios
+        run: |
+          VERSION=0.0.0
+          if [[ $GITHUB_REF_TYPE == tag ]]; then VERSION=${GITHUB_REF_NAME#v}; fi
+          xcodebuild -project DenOps.xcodeproj -scheme DenOps -configuration Release -sdk iphoneos -derivedDataPath build \
+            CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO DENOPS_VERSION="$VERSION" DENOPS_BUILD="$GITHUB_RUN_NUMBER" -quiet build
+          mkdir -p Payload "$GITHUB_WORKSPACE/out"
+          cp -R build/Build/Products/Release-iphoneos/DenOps.app Payload/
+          zip -qry "$GITHUB_WORKSPACE/out/DenOps-ios-unsigned.ipa" Payload
+      - uses: actions/upload-artifact@v7
+        with: {name: ios, path: out/, if-no-files-found: error}
+
+  publish:
+    if: github.event_name == 'push' && github.ref_type == 'tag'
+    needs: [test, browser, install, android, ios]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    permissions: {contents: write, packages: write}
+    steps:
+      - uses: actions/checkout@v6
+        with: {persist-credentials: false}
+      - uses: actions/download-artifact@v8
+        with: {pattern: '{android,ios}', merge-multiple: true, path: dist}
+      - uses: docker/setup-qemu-action@v4
+      - uses: docker/setup-buildx-action@v4
+      - uses: docker/login-action@v4
+        with: {registry: ghcr.io, username: '${{ github.actor }}', password: '${{ secrets.GITHUB_TOKEN }}'}
+      - run: |
+          [[ $GITHUB_REF_NAME =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          echo "VERSION=${GITHUB_REF_NAME#v}" >>"$GITHUB_ENV"
+          echo "IMAGE=ghcr.io/${GITHUB_REPOSITORY,,}" >>"$GITHUB_ENV"
+      - uses: docker/build-push-action@v7
+        id: core
+        with:
+          target: core
+          platforms: linux/amd64,linux/arm64
+          push: true
+          tags: '${{ env.IMAGE }}:${{ env.VERSION }},${{ env.IMAGE }}:latest'
+          build-args: |
+            VERSION=${{ env.VERSION }}
+            REVISION=${{ github.sha }}
+          labels: org.opencontainers.image.source=https://github.com/${{ github.repository }}
+      - uses: docker/build-push-action@v7
+        id: executor
+        with:
+          target: executor
+          platforms: linux/amd64,linux/arm64
+          push: true
+          tags: '${{ env.IMAGE }}-executor:${{ env.VERSION }},${{ env.IMAGE }}-executor:latest'
+          build-args: |
+            VERSION=${{ env.VERSION }}
+            REVISION=${{ github.sha }}
+          labels: org.opencontainers.image.source=https://github.com/${{ github.repository }}
+      - name: Release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          cp deploy/install.sh deploy/proxmox.sh deploy/compose.yaml deploy/executor.compose.yaml deploy/observer.py dist/
+          (cd dist && sha256sum -- * >SHA256SUMS)
+          gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --verify-tag --generate-notes --notes "Images: \`$IMAGE@${{ steps.core.outputs.digest }}\` and \`$IMAGE-executor@${{ steps.executor.outputs.digest }}\`. iPhone: sideload the unsigned IPA with your usual signing tool, or add the web app to the Home Screen." dist/*

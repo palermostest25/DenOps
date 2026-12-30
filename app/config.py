@@ -69,7 +69,7 @@ def lab():
     except OSError:
         return {}
     if _lab.get('stamp') != (str(path), stamp):
-        _lab.update(stamp=(str(path), stamp), value=yaml.safe_load(path.read_text()) or {})
+        _lab.update(stamp=(str(path), stamp), value={k: v for k, v in (yaml.safe_load(path.read_text()) or {}).items() if v is not None})
     return _lab['value']
 
 

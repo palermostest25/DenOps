@@ -603,10 +603,10 @@ async def push(request: Request):
 
 
 @app.get('/api/alerts')
-def alerts(after: int = 0):
+def alerts(after: int | None = None):
     """What the phone apps check in the background. The same alerts as every other channel, in order."""
     with d.connect() as db:
-        if not after:
+        if after is None:
             return {'last': db.execute('SELECT COALESCE(MAX(id),0) FROM outbox').fetchone()[0], 'alerts': []}
         rows = db.execute("SELECT id,body,created_at FROM outbox WHERE id>? AND channel='none' AND body!='{}' ORDER BY id LIMIT 20", (after,)).fetchall()
         return {'last': rows[-1]['id'] if rows else after, 'alerts': [{'id': r['id'], 'at': r['created_at']} | {k: json.loads(r['body']).get(k) for k in ('title', 'text', 'link', 'severity')} for r in rows]}
@@ -615,16 +615,8 @@ def alerts(after: int = 0):
 @app.post('/api/alerts/test')
 def test_alert(request: Request):
     with d.connect(True) as db:
-        to = notify.channels(db)
+        to = notify.channels(db) + [r['id'] for r in db.execute("SELECT id FROM devices WHERE kind='app' AND revoked=0")]
         if not to:
             raise HTTPException(409, 'No alert channel is set up yet.')
         notify.queue(db, 'test:' + secrets.token_hex(4), {'title': 'Test alert', 'text': 'If you can read this, DenOps can reach you.', 'link': '#overview', 'severity': 'ok'})
     return {'channels': len(to)}
-
-
-@app.get('/apps/{name}')
-def download(name: str):
-    path = c.DATA / 'apps' / name
-    if not re.fullmatch(r'[\w.-]+\.(apk|ipa)', name) or not path.is_file():
-        raise HTTPException(404, 'That app file is not on this server.')
-    return FileResponse(path, media_type='application/vnd.android.package-archive' if name.endswith('apk') else 'application/octet-stream', filename=name)

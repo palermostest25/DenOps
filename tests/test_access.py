@@ -66,6 +66,8 @@ def test_phone_pairing_is_single_use_and_revocable(web):
     assert phone.post('/api/elevate', json={'confirm': 'wrong'}).status_code == 401
     assert phone.post('/api/elevate', json={'confirm': keys['confirm']}).status_code == 200
     assert phone.get('/api/alerts').json()['alerts'] == []
+    assert phone.get('/api/alerts').json()['last'] == 0 and phone.post('/api/alerts/test').status_code == 200
+    assert [a['title'] for a in phone.get('/api/alerts?after=0').json()['alerts']] == ['Test alert']
     did = next(x['id'] for x in web.get('/api/devices').json() if x['kind'] == 'app')
     web.delete('/api/devices/' + did)
     assert phone.get('/api/state').status_code == 401

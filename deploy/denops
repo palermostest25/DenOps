@@ -13,8 +13,8 @@ port() { local p; p=$(get PUBLIC_URL | sed -nE 's#https://[^:/]+:([0-9]+).*#\1#p
 say() { printf '%s %s\n' "$(date '+%F %T')" "$*"; }
 
 wait_for() {      # healthy, on the expected version, with its executor up
-  local i out
-  for i in $(seq 1 40); do
+  local out
+  for _ in $(seq 1 40); do
     out=$(health 2>/dev/null || true)
     if [[ $out == *'"status":"ok"'* && ( -z ${1:-} || $out == *"\"version\":\"$1\""* ) && $(docker inspect -f '{{.State.Running}} {{.State.Restarting}}' denops-executor 2>/dev/null) == 'true false' ]]; then return 0; fi
     sleep 3
@@ -40,7 +40,8 @@ backup() {        # one archive with the database, its keys and the configuratio
 restore() {
   local from; from=$(realpath "$1")
   tar -tzf "$from" data/denops.sqlite3 data/.runtime.json >/dev/null
-  say "Keeping what is here now: $(backup)"
+  local saved; saved=$(backup 2>/dev/null) || saved='not possible, but the old data folder is kept'
+  say "What was here: $saved"
   dc down
   mv data "data.before-restore-$(date +%s)"
   tar -xzf "$from" -C "$HOME_DIR"
@@ -52,7 +53,7 @@ restore() {
 switch() {        # to version $1; goes back by itself when the new one is not healthy
   local new=$1 old; old=$(get DENOPS_TAG)
   [[ $new == "$old" ]] && { say "Already on $new."; return 0; }
-  say "Backup: $(backup)"
+  local saved; saved=$(backup); say "Backup: $saved"
   DENOPS_TAG=$new dc pull -q
   curl -fsSL "https://raw.githubusercontent.com/$REPO/v$new/deploy/compose.yaml" -o compose.new
   cp compose.yaml compose.previous; mv compose.new compose.yaml

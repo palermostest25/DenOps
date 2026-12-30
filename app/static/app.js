@@ -399,7 +399,7 @@ const ACT = {
   'tg-unpair': async el => { if (await doing(el, () => api('/api/telegram', 'DELETE'), 'Unpaired. The bot now ignores everyone.')) { await refresh(); renderView() } },
   'test-alert': async el => { const r = await doing(el, () => api('/api/alerts/test', 'POST', {})); if (r) toast(`Sent to ${plural(r.channels, 'channel')}.`) },
   revoke: async el => { if (await doing(el, () => api('/api/devices/' + el.dataset.id, 'DELETE'), 'Removed. It can’t sign in any more.')) renderView() },
-  'pair-phone': async el => { const r = await doing(el, () => api('/api/devices/code', 'POST', {})); if (r) sheet('Add the phone app', `<p>Install the DenOps app, then scan this with your phone’s camera. It works once, for 10 minutes.</p><div class="qr">${r.qr}</div><p>Or type it in the app:</p>${facts([['Address', `<code>${esc(r.url)}</code>`], ['Code', `<span class="code">${esc(r.code)}</span>`], ['Certificate', `<code>${esc(r.pin.match(/.{1,8}/g)?.slice(0, 4).join(' ') || 'public')}</code>`]])}`) },
+  'pair-phone': async el => { const r = await doing(el, () => api('/api/devices/code', 'POST', {})); if (r) sheet('Add the phone app', `<p>Install the app from ${link('https://github.com/palermostest25/DenOps/releases/latest', 'the latest release')}, open it and scan this. It works once, for 10 minutes.</p><div class="qr">${r.qr}</div><p>On the phone right now? <a href="${esc(r.link)}">Open it in the app</a>.</p><p class="note">Server ${esc(r.url)}</p>`) },
   theme: el => { theme(el.dataset.id); painted.main = null; renderView(); api('/api/settings', 'PATCH', { theme: el.dataset.id }).catch(() => { }) },
   logout: async el => { if (await doing(el, () => api('/api/logout', 'POST', {}))) signedOut() }
 }
