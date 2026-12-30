@@ -319,3 +319,17 @@ def test_alert_is_not_sent_twice_after_a_crash(lab, run, monkeypatch):
     with pytest.raises(SystemExit):
         run(notify.flush())
     assert run(notify.flush()) == 0
+
+
+def test_a_live_source_takes_over_a_listed_item(lab, run):
+    lab.relab(assets=[{'id': 'ct:box/web', 'kind': 'container', 'name': 'web', 'address': '10.0.0.5', 'ports': [80]}, {'id': 'net:router', 'kind': 'gateway', 'name': 'Router', 'address': '10.0.0.1'}])
+    run(collect.run('static', collect.static, 300, {}))
+    assert one("SELECT source FROM assets WHERE id='ct:box/web'")['source'] == 'static'
+    with d.connect(True) as db:
+        probe.ensure(db)
+    assert one("SELECT target FROM probes WHERE asset='ct:box/web'")['target'] == '10.0.0.5:80'
+    put_asset()
+    with d.connect(True) as db:
+        db.execute("UPDATE assets SET source='docker-box' WHERE id='ct:box/web'")
+    run(collect.run('static', collect.static, 300, {}))
+    assert one("SELECT source FROM assets WHERE id='ct:box/web'")['source'] == 'docker-box' and one("SELECT gone_at FROM assets WHERE id='ct:box/web'")['gone_at'] is None

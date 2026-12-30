@@ -9,6 +9,7 @@ import argparse
 import os
 import secrets
 import shlex
+import ssl
 import subprocess
 import sys
 import time
@@ -21,7 +22,7 @@ a.add_argument('--target', default='local')
 a.add_argument('--shell')
 o = a.parse_args()
 NAME = 'canary-' + secrets.token_hex(2)
-http = httpx.Client(base_url=o.url, verify=httpx.create_ssl_context(verify=o.ca) if o.ca else True, timeout=60)
+http = httpx.Client(base_url=o.url, verify=ssl.create_default_context(cafile=o.ca), timeout=60)
 
 
 def said(what, detail=''):

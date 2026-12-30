@@ -222,9 +222,12 @@ async def prometheus(ctx):
 
 
 async def static(ctx):
-    """Assets that have no API of their own; their health comes only from probes."""
-    return [asset(a['id'], a.get('kind', 'device'), a['name'], 'running' if a.get('state') is None else a['state'], a.get('parent'), address=a.get('address'),
-                  declared=True, note=a.get('note', '')) for a in c.lab().get('assets', [])]
+    """Assets listed by hand; their health comes only from probes. A source that reports the same ID itself takes over."""
+    listed = [asset(a['id'], a.get('kind', 'device'), a['name'], a.get('state', 'running'), a.get('parent'), address=a.get('address'), ports=a.get('ports') or [], declared=True, note=a.get('note', ''))
+              for a in c.lab().get('assets', [])]
+    with d.connect() as db:
+        taken = {r['id'] for r in db.execute("SELECT id FROM assets WHERE source!='static' AND gone_at IS NULL AND observed_at>?", (time.time() - 3600,))}
+    return [a for a in listed if a['id'] not in taken]
 
 
 def registry():

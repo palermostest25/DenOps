@@ -9,15 +9,15 @@ agents:
   - {id: local, name: DenOps box, url: "https://executor:8788", address: 192.0.2.10, role: sandbox}
 # - {id: box, name: Docker box, url: "https://192.0.2.20:8788", address: 192.0.2.20, parent: "pve:101"}
 
-# proxmox: {url: "https://192.0.2.3:8006", cert: proxmox.pem}
-# truenas: {url: "https://192.0.2.2", cert: truenas.pem}
+# proxmox: {url: "https://192.0.2.3:8006", cert: proxmox.pem, address: 192.0.2.3}
+# truenas: {id: truenas, url: "https://192.0.2.2", cert: truenas.pem, user: denops, address: 192.0.2.2}
 # rackpilot: {url: "https://192.0.2.4:8787", cert: rackpilot.pem}     # read-only: planned sleep is not an outage
 # prometheus: {url: "http://192.0.2.20:9090"}
 
-# Things without an API of their own. Their health comes only from the probes below.
+# Things DenOps has no better source for. An address is pinged; a published port is checked as a web page.
 assets:
   - {id: "net:router", kind: gateway, name: Router, address: 192.0.2.1}
-  - {id: "app:photos", kind: app, name: Photos, address: 192.0.2.20}
+  - {id: "app:photos", kind: app, name: Photos, address: 192.0.2.20, ports: [2283]}
 
 # kind: http (exact), web (http or https), tcp, ping, tls (certificate expiry).  expect: {status, contains, json}
 probes:

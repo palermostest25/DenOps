@@ -57,7 +57,7 @@ jobs:
         with: {persist-credentials: false}
       - uses: actions/setup-python@v6
         with: {python-version: '3.13', cache: pip}
-      - run: pip install httpx==0.28.1
+      - run: pip install httpx==0.29.0
       - run: sudo env "PATH=$PATH" bash tests/install.sh
 
   android:
