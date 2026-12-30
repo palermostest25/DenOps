@@ -23,7 +23,7 @@ def ready(db):
     return bool(d.get(db, 'ai_enabled') and secret(db, 'ai-key') and cfg.get('url') and cfg.get('model'))
 
 
-async def ask(system, messages, tokens=700, timeout=40):
+async def ask(system, messages, tokens=3000, timeout=60):          # room for models that think first
     """-> the JSON object the model answered with, or None. Any failure means: carry on without it."""
     with d.connect() as db:
         if not ready(db):

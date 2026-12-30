@@ -268,6 +268,9 @@ def test_a_scheduled_message_can_never_act(host, run):
     ('turn dumbpad back on', {'intent': 'start', 'service': 'dumbpad'}),
     ('stop everything', {'intent': 'pause'}),
     ('every week, remind me to check the ups', {'intent': 'routine', 'mode': 'ask', 'text': 'check the ups', 'every': 'week', 'hour': 9}),
+    ('every night at 9 ask me if the garage is shut', {'intent': 'routine', 'mode': 'ask', 'text': 'Did you check: the garage is shut', 'every': 'day', 'hour': 21}),
+    ('hey, I want to deploy this: https://github.com/example/app on arcane', {'intent': 'deploy', 'target': 'arcane', 'repo': 'example/app'}),
+    ('can you deploy ghcr.io/example/app:1', {'intent': 'deploy', 'target': None, 'image': 'ghcr.io/example/app:1'}),
     ('what are you working on?', {'intent': 'projects'}),
     ('cancel the project ab12', {'intent': 'cancel', 'text': 'ab12'}),
 ])
