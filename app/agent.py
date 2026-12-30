@@ -466,7 +466,7 @@ async def operate_guest(op, p):
             if time.time() > end:
                 raise HTTPException(422, 'Proxmox is still working on it after three minutes.')
             await asyncio.sleep(2)
-        if got.get('exitstatus') != 'OK':
+        if not str(got.get('exitstatus')).startswith(('OK', 'WARNINGS')):          # it did it, with a remark
             raise HTTPException(422, 'Proxmox says: ' + redact(got.get('exitstatus'))[:200])
         return {'state': (await ask('GET', base + 'current'))['status']}
 

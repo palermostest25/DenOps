@@ -370,3 +370,24 @@ def test_truenas_apps_are_switched_by_name_only(host, run, monkeypatch):
     host.sweep()
     put_asset('tn:tv', 'app', 'tv', 'running', 'host:nas', 'truenas')
     assert switch(run, 'stop', 'tn:tv') == 'done' and state['tv'] == 'STOPPED'
+
+
+def test_proxmox_finishing_with_a_remark_is_still_finished(host, run, monkeypatch):
+    import httpx
+    end = {'exitstatus': 'WARNINGS: 1'}
+    state = {'status': 'stopped', 'name': 'box9'}
+
+    def reply(req):
+        path = req.url.path
+        if req.method == 'POST':
+            state['status'] = 'running' if path.endswith('/start') else 'stopped'
+            return httpx.Response(200, json={'data': 'UPID:1'})
+        return httpx.Response(200, json={'data': {'status': 'stopped', **end} if '/tasks/' in path else state})
+    monkeypatch.setattr(net, 'client', lambda cert, **kw: httpx.AsyncClient(transport=httpx.MockTransport(reply), **kw))
+    host.lab.relab(proxmox={'url': 'https://pve'})
+    (host.lab.dir / 'secrets' / 'proxmox-act').write_text('k')
+    act = lambda op: run(ops.act('box', 'operate', 'pve:lxc/9', {'kind': 'guest', 'op': op, 'id': 'pve:lxc/9', 'node': 'n'}, 'j' + str(time.time())))
+    assert act('start') == {'state': 'running'}
+    end['exitstatus'] = 'unable to stop'
+    with pytest.raises(ops.Refused, match='unable to stop'):
+        act('stop')
